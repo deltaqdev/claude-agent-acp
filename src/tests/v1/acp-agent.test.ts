@@ -52,6 +52,7 @@ import type { AcpClient } from "../../acp-client.js";
 import type { SDKMessageFilter } from "../../new-session-meta.js";
 import { SessionTitles } from "../../session-titles.js";
 import { SessionBackgroundWork } from "../../v1/background-work.js";
+import { SessionCommandOutputs } from "../../command-output.js";
 import {
   formatUsageResponse,
   isUsageCommandText,
@@ -5368,6 +5369,7 @@ describe("permission request cancellation", () => {
       emittedToolCalls: new Set(),
       liveBackgroundTasks: new Map(),
       background: new SessionBackgroundWork(sessionId),
+      commandOutputs: new SessionCommandOutputs(),
       emittedAssistantText: false,
       owedTrailingIdles: 0,
       messageIdToUuid: new Map(),
@@ -15196,6 +15198,7 @@ describe("session/close", () => {
       emittedToolCalls: new Set(),
       liveBackgroundTasks: new Map(),
       background: new SessionBackgroundWork(sessionId),
+      commandOutputs: new SessionCommandOutputs(),
       emittedAssistantText: false,
       owedTrailingIdles: 0,
       messageIdToUuid: new Map(),
@@ -15320,6 +15323,7 @@ describe("session/delete", () => {
       emittedToolCalls: new Set(),
       liveBackgroundTasks: new Map(),
       background: new SessionBackgroundWork(sessionId),
+      commandOutputs: new SessionCommandOutputs(),
       emittedAssistantText: false,
       owedTrailingIdles: 0,
       messageIdToUuid: new Map(),
@@ -15485,6 +15489,7 @@ describe("getOrCreateSession param change detection", () => {
       emittedToolCalls: new Set(),
       liveBackgroundTasks: new Map(),
       background: new SessionBackgroundWork(sessionId),
+      commandOutputs: new SessionCommandOutputs(),
       emittedAssistantText: false,
       owedTrailingIdles: 0,
       messageIdToUuid: new Map(),
@@ -20023,6 +20028,7 @@ describe("post-error recovery", () => {
       emittedToolCalls: new Set(),
       liveBackgroundTasks: new Map(),
       background: new SessionBackgroundWork("test-session"),
+      commandOutputs: new SessionCommandOutputs(),
       emittedAssistantText: false,
       owedTrailingIdles: 0,
       messageIdToUuid: new Map(),
@@ -28329,6 +28335,7 @@ describe("session/cancel wedge recovery (issue #680)", () => {
       emittedToolCalls: new Set(),
       liveBackgroundTasks: new Map(),
       background: new SessionBackgroundWork("test-session"),
+      commandOutputs: new SessionCommandOutputs(),
       emittedAssistantText: false,
       owedTrailingIdles: 0,
       messageIdToUuid: new Map(),
@@ -30239,6 +30246,7 @@ describe("agent selection config option", () => {
         emittedToolCalls: new Set(),
         liveBackgroundTasks: new Map(),
         background: new SessionBackgroundWork(sessionId),
+        commandOutputs: new SessionCommandOutputs(),
         emittedAssistantText: false,
         owedTrailingIdles: 0,
         messageIdToUuid: new Map(),

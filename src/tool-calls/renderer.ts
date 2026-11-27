@@ -381,6 +381,7 @@ export class AcpToolCallRenderer {
     toolUse: ToolUse,
     result: ResultBlock,
     facts: ToolResultFacts,
+    streamed = false,
   ): RenderedResult {
     const { command, ...fields } = facts;
     if (!command) return fields;
@@ -402,7 +403,9 @@ export class AcpToolCallRenderer {
           : { content: [{ type: "terminal" as const, terminalId }] }),
         _meta: {
           terminal_info: { terminal_id: terminalId },
-          ...(this.capabilities.terminalOutputDelta
+          // Output that streamed while the command ran (`command-output.ts`)
+          // is replaced by the whole output, as a snapshot.
+          ...(this.capabilities.terminalOutputDelta && !streamed
             ? { terminal_output_delta: output }
             : { terminal_output: output }),
           terminal_exit: {
@@ -444,10 +447,21 @@ export class AcpToolCallRenderer {
   result(
     toolUse: ToolUse,
     result: ResultBlock,
-    options: { structured?: unknown; nonExecution?: ToolResultMeta; cancelled?: boolean } = {},
+    options: {
+      structured?: unknown;
+      nonExecution?: ToolResultMeta;
+      cancelled?: boolean;
+      /** The command's output streamed while it ran (`command-output.ts`). */
+      streamed?: boolean;
+    } = {},
   ): ToolCallUpdate[] {
     const facts = this.resultFacts(toolUse, result, options.structured);
-    const { _meta: resultMeta, ...fields } = this.fieldsOfResult(toolUse, result, facts);
+    const { _meta: resultMeta, ...fields } = this.fieldsOfResult(
+      toolUse,
+      result,
+      facts,
+      options.streamed,
+    );
     // AIR shows a read or a search that names a path as the list of viewed
     // files. That view does not show the text of the result, so it stays out.
     const viewedFiles =

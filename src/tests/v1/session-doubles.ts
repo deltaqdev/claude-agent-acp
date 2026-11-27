@@ -8,6 +8,7 @@
 import { vi } from "vitest";
 import { randomUUID } from "crypto";
 import { SessionBackgroundWork } from "../../v1/background-work.js";
+import { SessionCommandOutputs } from "../../command-output.js";
 import { PromptSuggestions } from "../../prompt-suggestions.js";
 import { SessionTitles } from "../../session-titles.js";
 
@@ -95,6 +96,7 @@ export function mockSessionState(
     emittedToolCalls: new Set(),
     liveBackgroundTasks: new Map(),
     background: new SessionBackgroundWork(sessionId),
+    commandOutputs: new SessionCommandOutputs(),
     emittedAssistantText: false,
     owedTrailingIdles: 0,
     messageIdToUuid: new Map(),

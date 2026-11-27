@@ -286,6 +286,9 @@ export function toAcpNotifications(
     cancelled?: boolean;
     // True when the content comes from the history of a loaded session.
     replay?: boolean;
+    // The commands whose output streamed while they ran (`command-output.ts`):
+    // their result's output replaces it.
+    streamedOutputs?: ReadonlySet<string>;
   },
 ): SessionNotification[] {
   const taskState = options?.taskState ?? new Map();
@@ -631,6 +634,7 @@ export function toAcpNotifications(
               structured: toolUseResult,
               nonExecution,
               cancelled: options?.cancelled,
+              streamed: options?.streamedOutputs?.has(toolUse.id),
             })
             .reverse();
           for (const outputUpdate of rest.reverse()) {

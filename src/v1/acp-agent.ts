@@ -160,6 +160,7 @@ import {
   clientSupportsAsyncTasks,
 } from "../async-tasks.js";
 import { SessionBackgroundWork } from "./background-work.js";
+import { SessionCommandOutputs, commandOutputUpdate, taskOutputReader } from "../command-output.js";
 import {
   AUTH_STATUS_UPDATE_METHOD,
   type AuthStatus,
@@ -1373,6 +1374,9 @@ export type Session = {
    *  AIR (AIR shows a command through its async tasks). Per CLI process, as
    *  is a session. */
   background: SessionBackgroundWork;
+  /** The foreground commands whose output streams while they run, for a
+   *  client that appends `terminal_output_delta` (`command-output.ts`). */
+  commandOutputs: SessionCommandOutputs;
   /** The parent tool call of each subagent that a settle bookend removed from
    *  `liveBackgroundTasks`. The SDK can resume such a subagent under the same
    *  agent id without a new `task_started` (a running `task_updated` patch or
@@ -4057,6 +4061,47 @@ export class ClaudeAcpAgent {
      *  `backgroundSubagents` gets no hold (see `turnAwaitingSubagents`).
      *  Its requests may already be open, and where it runs decides
      *  whether they block the foreground work, so that is checked again. */
+    // A foreground command of the main conversation: a subagent's command
+    // reports to the subagent's session, which `subagents.route` owns.
+    const streamCommandOutput = (message: {
+      task_id: string;
+      task_type?: string;
+      tool_use_id?: string;
+      is_backgrounded?: boolean;
+      parent_task_id?: string;
+    }) => {
+      const toolCallId = message.tool_use_id;
+      const read = taskOutputReader(session.query);
+      if (
+        !this.toolCallCapabilities.terminalOutputDelta ||
+        message.task_type !== "local_bash" ||
+        message.is_backgrounded !== false ||
+        message.parent_task_id ||
+        !toolCallId ||
+        !read
+      ) {
+        return;
+      }
+      session.commandOutputs.start(toolCallId, message.task_id, read, async (data, replaces) => {
+        if (!session.emittedToolCalls.has(toolCallId)) return;
+        await sendUpdate({
+          sessionId: params.sessionId,
+          update: commandOutputUpdate(toolCallId, data, replaces),
+        });
+      });
+    };
+    // A command of the main conversation that its Bash result put in the
+    // background streams on until its task ends.
+    const streamBackgroundOutput = (task: { taskId: string; toolCallId: string }) => {
+      const read = taskOutputReader(session.query);
+      if (!this.toolCallCapabilities.terminalOutputDelta || !read) return;
+      session.commandOutputs.startBackground(task.taskId, read, async (data, replaces) => {
+        await sendUpdate({
+          sessionId: params.sessionId,
+          update: commandOutputUpdate(task.toolCallId, data, replaces),
+        });
+      });
+    };
     const registerLiveTask = (
       taskId: string,
       parentToolUseId: string | undefined,
@@ -4079,7 +4124,11 @@ export class ClaudeAcpAgent {
 
     /** Ends the terminal of a command that ran in the background, once its
      *  task ends (see `Session.background`). */
-    const endBackgroundTask = (taskId: string) => session.background.taskEnded(taskId, sendUpdate);
+    // A streamed command's last output goes out before its terminal exits.
+    const endBackgroundTask = async (taskId: string) => {
+      await session.commandOutputs.finishTask(taskId);
+      await session.background.taskEnded(taskId, sendUpdate);
+    };
 
     /** Settles a task. */
     const settleLiveTask = (taskId: string) => {
@@ -5493,6 +5542,7 @@ export class ClaudeAcpAgent {
                   skip_transcript: message.skip_transcript,
                   tool_use_id: message.tool_use_id,
                 });
+                streamCommandOutput(message);
                 break;
               case "task_notification":
                 if (isLateTaskRun(session, message.task_id, message.run_id)) {
@@ -7091,6 +7141,15 @@ export class ClaudeAcpAgent {
                 },
               );
               if (backgroundBashTask) await asyncTasks.taskBackgrounded(backgroundBashTask);
+              // The first poll comes after this result's placeholder goes out
+              // below: its snapshot then replaces the placeholder.
+              if (
+                backgroundBashTask &&
+                !message.parent_tool_use_id &&
+                session.liveBackgroundTasks.has(backgroundBashTask.taskId)
+              ) {
+                streamBackgroundOutput(backgroundBashTask);
+              }
               // The command's terminal runs until its task ends, unless the
               // task has ended already (a fast command can end before the tool
               // result comes).
@@ -7141,6 +7200,15 @@ export class ClaudeAcpAgent {
               }
             }
 
+            // The output a command streamed stops before its result goes out,
+            // so no delta follows the snapshot that replaces it.
+            const streamedOutputs = await session.commandOutputs.finish(
+              Array.isArray(content)
+                ? content.flatMap((block) =>
+                    block.type === "tool_result" ? [block.tool_use_id] : [],
+                  )
+                : [],
+            );
             for (const notification of toAcpNotifications(
               content,
               message.message.role,
@@ -7158,6 +7226,7 @@ export class ClaudeAcpAgent {
                 emittedToolCalls: session.emittedToolCalls,
                 toolCallFields: toolCallFieldsOf(session),
                 messageId: messageIdForGrouping(message),
+                streamedOutputs,
                 toolUseResult,
                 // On the wire since CLI 2.1.216 but not in SDKUserMessage's
                 // type, hence the cast. Validated by parseToolResultMeta.
@@ -7902,6 +7971,7 @@ export class ClaudeAcpAgent {
       return;
     }
     session.queryClosed = true;
+    session.commandOutputs.stopAll();
     for (const [sessionId, candidate] of Object.entries(this.sessions)) {
       if (candidate !== session) continue;
       // Its list row now shows what the registry and the transcript tell.
@@ -10737,6 +10807,7 @@ export class ClaudeAcpAgent {
         eagerToolCallSessions: new Map(),
         liveBackgroundTasks: new Map(),
         background: new SessionBackgroundWork(sessionId),
+        commandOutputs: new SessionCommandOutputs(),
         stopsWorkflowsOnCancel:
           options.perTaskStopAffordance === true &&
           !clientSupportsAsyncTasks(this.clientCapabilities),
