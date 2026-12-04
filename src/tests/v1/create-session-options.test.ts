@@ -754,6 +754,26 @@ describe("createSession options merging", () => {
       expect(sessionFor(sessionId).stopsWorkflowsOnCancel).toBe(true);
     });
 
+    // A client that takes AIR's other extensions and asks for the RFD gets
+    // it: its cancel spares background subagents too.
+    it("declares it for an AIR-extension client that asks for the RFD form", async () => {
+      await agent.initialize({
+        protocolVersion: 1,
+        clientCapabilities: {
+          subagents: {},
+          _meta: {
+            "sh.rexa/subagentForm": "rfd",
+            jetbrains: { air: { version: 1, capabilities: ["asyncTasks", "sessionFailure"] } },
+          },
+        } as ClientCapabilities,
+      });
+      const { sessionId } = await agent.newSession({ cwd: process.cwd(), mcpServers: [] });
+
+      expect(capturedOptions!.perTaskStopAffordance).toBe(true);
+      // It stops a workflow itself, as an async task.
+      expect(sessionFor(sessionId).stopsWorkflowsOnCancel).toBe(false);
+    });
+
     it("stops workflows on a cancel only when declared and the client cannot stop them", async () => {
       const { sessionId: plain } = await agent.newSession({ cwd: process.cwd(), mcpServers: [] });
       expect(sessionFor(plain).stopsWorkflowsOnCancel).toBe(false);

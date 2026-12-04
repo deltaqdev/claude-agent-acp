@@ -12,6 +12,13 @@ import {
 export { AIR_NATIVE_SUBAGENT_SESSIONS_CAPABILITY } from "./air-extension.js";
 
 /**
+ * The `clientCapabilities._meta` key a client names the form it asks for by
+ * (`"rfd"`): a client that takes AIR's other extensions (`asyncTasks`) and
+ * wants the RFD's subagents rather than AIR's draft, as Rexa does.
+ */
+export const SUBAGENT_FORM_CAPABILITY = "sh.rexa/subagentForm";
+
+/**
  * How a client gets native subagent sessions.
  *
  * - `rfd`: the subagents RFD (agentclientprotocol/agent-client-protocol#1992,
@@ -20,14 +27,24 @@ export { AIR_NATIVE_SUBAGENT_SESSIONS_CAPABILITY } from "./air-extension.js";
  *   it.
  * - `air`: the earlier draft of that RFD, which AIR implements:
  *   `subagent_spawned` and `subagent_state_update`, typed below. AIR gets it,
- *   whichever capability it declares (`docs/air-extensions.md`).
+ *   whichever capability it declares (`docs/air-extensions.md`), unless it
+ *   asks for the RFD by {@link SUBAGENT_FORM_CAPABILITY}. The draft's cancel
+ *   ends every child, and Claude Code's interrupt kills its background
+ *   subagents; the RFD's leaves them running.
  */
 export type SubagentForm = "rfd" | "air";
 
 /** The form of native subagent sessions that the client gets, or none. */
 export function subagentForm(capabilities?: ClientCapabilities | null): SubagentForm | undefined {
   if (!clientSupportsSubagents(capabilities)) return undefined;
+  if (asksForRfdForm(capabilities)) return "rfd";
   return isAirClient(capabilities) ? "air" : "rfd";
+}
+
+function asksForRfdForm(capabilities?: ClientCapabilities | null): boolean {
+  const meta = (capabilities as { _meta?: Record<string, unknown> | null } | null | undefined)
+    ?._meta;
+  return meta?.[SUBAGENT_FORM_CAPABILITY] === "rfd";
 }
 
 /**

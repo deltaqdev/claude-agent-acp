@@ -1288,6 +1288,8 @@ This section covers only the AIR bridge.
 - Either signal enables native subagent sessions, and AIR gets this earlier draft of the RFD whichever it declares.
 - The agent advertises `nativeSubagentSessions` and `agentCapabilities.sessionCapabilities.subagents` to AIR.
 - A client that is not AIR and declares `clientCapabilities.subagents` gets the revised RFD instead (`subagent_update`, `session_message`), see the README.
+- A client that takes AIR's other extensions can ask for the revised RFD with `clientCapabilities._meta["sh.rexa/subagentForm"] = "rfd"`, as Rexa does.
+  The draft's cancel ends every child, and Claude Code's interrupt kills the background subagents; the RFD's cancel leaves them running.
 - With native sessions, the adapter sends `subagent_spawned` and `subagent_state_update`.
   The child output goes to the child session. The Agent or Task tool call is not the subagent card.
 - `subagent_spawned` can carry an optional `prompt`: the exact prompt of the child session.
