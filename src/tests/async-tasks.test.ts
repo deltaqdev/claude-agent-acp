@@ -1383,5 +1383,36 @@ describe("AsyncTaskRuntime", () => {
       });
       expect(runtime.canStop("shell")).toBe(true);
     });
+
+    /**
+     * Scenario:
+     * 1. The SDK starts a `monitor_ws` task (an artifact's live updates) or a
+     *    `monitor_mcp` task for a tool call that is not `Monitor`.
+     * Expected:
+     * - The spawn's taskType is `monitor`, under the SDK's description.
+     * - It keeps its transcript card and its Stop.
+     */
+    it.each(["monitor_ws", "monitor_mcp"])(
+      "names a %s task a monitor that can be stopped",
+      async (taskType) => {
+        const { runtime, published } = monitorRuntime();
+
+        await runtime.taskStarted({
+          task_id: "watch",
+          task_type: taskType,
+          description: "live updates for artifact https://example.com/artifact/a1 (watch)",
+          tool_use_id: "artifact-tool",
+        });
+
+        expect(published.map(({ update }) => update.sessionUpdate)).toEqual(["async_task_spawned"]);
+        expect(published[0]?.update).toMatchObject({
+          taskType: "monitor",
+          name: "live updates for artifact https://example.com/artifact/a1 (watch)",
+          showInTranscript: true,
+          canStop: true,
+        });
+        expect(runtime.canStop("watch")).toBe(true);
+      },
+    );
   });
 });

@@ -1079,7 +1079,14 @@ function textContent(value: unknown): string | undefined {
 function friendlyTaskType(value: unknown): string {
   if (value === "local_bash") return "shell";
   if (value === "local_workflow") return "workflow";
-  if (value === "local_monitor" || value === "mcp") return "monitor";
+  // Claude Code 2.1.336 names its watches `monitor_ws` (an artifact's live updates) and `monitor_mcp`.
+  if (
+    value === "local_monitor" ||
+    value === "mcp" ||
+    value === "monitor_ws" ||
+    value === "monitor_mcp"
+  )
+    return "monitor";
   return nonBlankString(value) ?? "task";
 }
 
