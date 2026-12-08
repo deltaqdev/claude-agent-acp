@@ -144,6 +144,12 @@ const MESSAGE_LOOP_BUDGET_MS = 8;
 /** The yielder shared by the loops that forward messages to the client. */
 export const messageLoopYielder = new EventLoopYielder(MESSAGE_LOOP_BUDGET_MS);
 
+/** How soon after a change a file's times may not show the next change: some
+ *  file systems keep them in whole seconds, and Deno reports `ctime` in whole
+ *  seconds. A cache keyed by those times does not trust a read made this soon
+ *  after the change it saw. */
+export const FILE_TIME_RESOLUTION_MS = 2000;
+
 export function sleep(time: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, time));
 }

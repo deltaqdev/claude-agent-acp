@@ -5,6 +5,7 @@
  */
 
 import * as fs from "node:fs";
+import { FILE_TIME_RESOLUTION_MS } from "../utils.js";
 
 /** Stats in flight at once, across all callers of {@link statFiles}. */
 const STAT_CONCURRENCY = 512;
@@ -69,11 +70,6 @@ type Listing = {
   names: string[];
 };
 
-/** A listing read this soon after the directory changed is not trusted:
- *  some file systems keep the mtime in whole seconds, so another change in
- *  the same second would leave it unchanged. */
-const MTIME_RESOLUTION_MS = 2000;
-
 /**
  * Directory listings, read again only when the directory's mtime changed
  * (an entry was added, removed or renamed; an append to a file does not
@@ -104,7 +100,8 @@ export class DirListings {
       cached &&
       cached.mtimeMs === stats.mtimeMs &&
       cached.ino === stats.ino &&
-      cached.readAt - cached.mtimeMs > MTIME_RESOLUTION_MS
+      // A listing read this soon after the directory changed is not trusted.
+      cached.readAt - cached.mtimeMs > FILE_TIME_RESOLUTION_MS
     ) {
       return cached;
     }

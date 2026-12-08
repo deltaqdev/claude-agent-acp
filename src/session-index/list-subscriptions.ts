@@ -205,6 +205,10 @@ function watchDir(
   onEvent: (filename: string | null) => void,
   onError: () => void,
 ): fs.FSWatcher | null {
+  // Node throws ENOENT from `fs.watch` for a missing directory. Deno returns a
+  // watcher and emits the ENOENT as an `error` event later, so the caller would
+  // not watch the ancestor for its creation and wait for the rescan instead.
+  if (!fs.existsSync(dir)) return null;
   try {
     const watcher = fs.watch(dir, { persistent: false }, (_event, filename) =>
       onEvent(filename === null || filename === undefined ? null : String(filename)),

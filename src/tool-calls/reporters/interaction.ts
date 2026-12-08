@@ -17,6 +17,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { exitPlanModeRawOutput } from "../../exit-plan.js";
+import { FILE_TIME_RESOLUTION_MS } from "../../utils.js";
 import { textContent, toAcpContentUpdate } from "../content.js";
 import type {
   ToolReporter,
@@ -331,8 +332,10 @@ const scannedSkills = new Map<string, ScannedSkill>();
  * The declared name of a `SKILL.md` whose [stats] are already known, read at most once per state of the file.
  *
  * The signature carries the inode change time next to the modification time, because a write that restores the
- * old modification time — `git checkout`, `cp -p`, a filesystem whose times have a one-second resolution —
- * still moves the change time, and a name that silently stayed behind resolves to the wrong skill forever.
+ * old modification time — `git checkout`, `cp -p` — still moves the change time, and a name that silently stayed
+ * behind resolves to the wrong skill forever. A read within [FILE_TIME_RESOLUTION_MS] of the file's last change is
+ * not cached: with times in whole seconds (some file systems; `ctime` under Deno), a second write in the same
+ * second moves neither time.
  */
 function cachedDeclaredName(skillMdPath: string, stats: Stats): string | null | undefined {
   const signature = `${stats.mtimeMs}:${stats.ctimeMs}:${stats.size}:${stats.ino}:${stats.dev}`;
@@ -340,10 +343,15 @@ function cachedDeclaredName(skillMdPath: string, stats: Stats): string | null | 
   if (cached?.signature === signature) {
     return cached.declaredName;
   }
+  const readAt = Date.now();
   const declaredName = declaredSkillName(skillMdPath);
   // A transient read error can clear without changing the stat signature, so the next pass must retry it.
   if (declaredName === null) {
     return null;
+  }
+  if (readAt - Math.max(stats.mtimeMs, stats.ctimeMs) <= FILE_TIME_RESOLUTION_MS) {
+    scannedSkills.delete(skillMdPath);
+    return declaredName;
   }
   if (scannedSkills.size >= MAX_CACHED_SKILLS) {
     scannedSkills.clear();

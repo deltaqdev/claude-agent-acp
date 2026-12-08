@@ -47,7 +47,10 @@ async function installedClaudeCliPath(): Promise<string> {
   // dependency of @anthropic-ai/claude-agent-sdk. Resolve via a require bound
   // to the SDK so nested installs are found even when npm doesn't hoist.
   const { createRequire } = await import("node:module");
-  const req = createRequire(import.meta.resolve("@anthropic-ai/claude-agent-sdk"));
+  // Not `import.meta.resolve`: vitest's module runner calls it with a parent URL,
+  // and Deno throws "Invalid arguments" on that second argument.
+  const sdkEntry = createRequire(import.meta.url).resolve("@anthropic-ai/claude-agent-sdk");
+  const req = createRequire(sdkEntry);
   const ext = process.platform === "win32" ? ".exe" : "";
   // On linux, both glibc and musl variants may be installed side-by-side
   // (e.g. bunx hydrates every optional dep), so picking one by trial is
