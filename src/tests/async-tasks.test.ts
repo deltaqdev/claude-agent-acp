@@ -1414,5 +1414,50 @@ describe("AsyncTaskRuntime", () => {
         expect(runtime.canStop("watch")).toBe(true);
       },
     );
+
+    /**
+     * Scenario:
+     * 1. An artifact watch starts for the Artifact tool call (run r1), and
+     *    its connection drops: the SDK ends the task.
+     * 2. Claude Code arms the watch again under the same task id (run r2).
+     * Expected:
+     * - The new run is a new task, `watch:generation:2`, on the same tool call.
+     * - Its updates and its stop go by that id; the first run's id stops nothing.
+     * - A start of the same run again opens nothing.
+     */
+    it("publishes a new run of an ended task as its next generation", async () => {
+      const { runtime, published } = monitorRuntime();
+      const start = (runId: string) =>
+        runtime.taskStarted({
+          task_id: "watch",
+          task_type: "monitor_ws",
+          description: "live updates for artifact https://example.com/artifact/a1 (watch)",
+          tool_use_id: "artifact-tool",
+          run_id: runId,
+        });
+
+      await start("r1");
+      await runtime.taskUpdated("watch", { status: "killed" });
+      await start("r2");
+      await start("r2");
+      await runtime.taskProgress({ taskId: "watch", summary: "connected" });
+
+      expect(updateKinds(published)).toEqual([
+        "async_task_spawned",
+        "async_task_state_update",
+        "async_task_spawned",
+        "async_task_progress",
+      ]);
+      expect(published[1]?.update).toMatchObject({ asyncTaskId: "watch", state: "stopped" });
+      expect(published[2]?.update).toMatchObject({
+        asyncTaskId: "watch:generation:2",
+        taskType: "monitor",
+        toolCallId: "artifact-tool",
+      });
+      expect(published[3]?.update).toMatchObject({ asyncTaskId: "watch:generation:2" });
+      expect(runtime.canStop("watch")).toBe(false);
+      expect(runtime.claimStop("watch:generation:2")).toBe(true);
+      expect(runtime.sdkTaskId("watch:generation:2")).toBe("watch");
+    });
   });
 });

@@ -10039,6 +10039,62 @@ describe("subagent permission attribution (issue #851)", () => {
     });
   });
 
+  /**
+   * Scenario:
+   * 1. An artifact watch (run r1) ends when its connection drops, and Claude
+   *    Code arms it again under the same task id (run r2).
+   * 2. The client stops each id it was given.
+   * Expected:
+   * - The new run's id, `watch-1:generation:2`, stops the SDK task `watch-1`.
+   * - The first run's id stops nothing: that run ended.
+   */
+  it("stops a task's next run by its generation id through the SDK task id", async () => {
+    const agent = new ClaudeAcpAgent({ sessionUpdate: async () => {} } as unknown as AcpClient, {
+      log: () => {},
+      error: () => {},
+    });
+    await agent.initialize({
+      protocolVersion: 1,
+      clientCapabilities: {
+        _meta: { jetbrains: { air: { version: 1, capabilities: ["asyncTasks"] } } },
+      },
+    });
+    const watch = (runId: string) => ({
+      ...taskStarted("watch-1", "toolu_artifact"),
+      task_type: "monitor_ws",
+      run_id: runId,
+    });
+    injectGeneratorSession(
+      agent,
+      makeGenerator([
+        watch("r1"),
+        {
+          type: "system",
+          subtype: "task_updated",
+          task_id: "watch-1",
+          run_id: "r1",
+          patch: { status: "killed" },
+          uuid: randomUUID(),
+          session_id: "test-session",
+        },
+        watch("r2"),
+        successResult(),
+      ]),
+    );
+    const query = agent.sessions["test-session"].query as any;
+
+    await agent.prompt({ sessionId: "test-session", prompt: [{ type: "text", text: "go" }] });
+    await expect(
+      agent.stopAsyncTask({ sessionId: "test-session", asyncTaskId: "watch-1" }),
+    ).resolves.toEqual({ stopped: false });
+    await expect(
+      agent.stopAsyncTask({ sessionId: "test-session", asyncTaskId: "watch-1:generation:2" }),
+    ).resolves.toEqual({ stopped: true });
+
+    expect(query.stopTask).toHaveBeenCalledTimes(1);
+    expect(query.stopTask).toHaveBeenCalledWith("watch-1");
+  });
+
   it("takes the output path of a subagent's background Bash from its text in both orders", async () => {
     const updates: AcpSessionNotification[] = [];
     const agent = new ClaudeAcpAgent(

@@ -11,6 +11,15 @@ type TerminalSource = "event" | "level" | "shutdown";
 
 type AsyncTask = {
   id: string;
+  /**
+   * The id the client holds: the SDK task id for the first run, then
+   * `<task id>:generation:<n>` for each run after the client got an end.
+   */
+  clientId: string;
+  /** The run that {@link AsyncTask.clientId} stands for; the first is 1. */
+  generation: number;
+  /** The SDK `run_id` of that run, when the SDK names one. */
+  runId?: string;
   name: string;
   taskType: string;
   description: string;
@@ -70,6 +79,8 @@ export type AsyncTaskStarted = TaskIdentity & {
   output_file?: unknown;
   toolCallId?: unknown;
   tool_use_id?: unknown;
+  runId?: unknown;
+  run_id?: unknown;
 };
 
 export type AsyncTaskUpdated = TaskIdentity & { patch?: TaskPatch };
@@ -185,6 +196,7 @@ export class AsyncTaskRuntime {
       return;
     }
 
+    this.openNextRun(task, nonBlankString(field(message, "runId", "run_id")));
     const previousOutputFilePath = task.outputFilePath;
     const previousToolCallId = task.toolCallId;
     const wasAnnounced = task.announced;
@@ -424,8 +436,13 @@ export class AsyncTaskRuntime {
     if (errors.length > 1) throw new AggregateError(errors, "Failed to finish async tasks");
   }
 
-  canStop(taskId: string): boolean {
-    const task = this.tasks.get(taskId);
+  /** The SDK task id of the task the client holds as `asyncTaskId`; an earlier run's id names none. */
+  sdkTaskId(asyncTaskId: string): string | undefined {
+    return this.clientTask(asyncTaskId)?.id;
+  }
+
+  canStop(asyncTaskId: string): boolean {
+    const task = this.clientTask(asyncTaskId);
     return (
       task?.announced === true &&
       !task.monitor &&
@@ -435,19 +452,19 @@ export class AsyncTaskRuntime {
     );
   }
 
-  claimStop(taskId: string): boolean {
-    if (!this.canStop(taskId)) return false;
-    this.tasks.get(taskId)!.stopping = true;
+  claimStop(asyncTaskId: string): boolean {
+    if (!this.canStop(asyncTaskId)) return false;
+    this.clientTask(asyncTaskId)!.stopping = true;
     return true;
   }
 
-  releaseStop(taskId: string): void {
-    const task = this.tasks.get(taskId);
+  releaseStop(asyncTaskId: string): void {
+    const task = this.clientTask(asyncTaskId);
     if (task && !isTerminal(task.state)) task.stopping = false;
   }
 
-  async taskStopped(taskId: string): Promise<void> {
-    const task = this.tasks.get(taskId);
+  async taskStopped(asyncTaskId: string): Promise<void> {
+    const task = this.clientTask(asyncTaskId);
     if (!task || !task.announced || task.ignored || task.stopAnnounced) return;
     task.stopAnnounced = true;
     // A stopped autonomous turn stays open until Claude Code ends it: the
@@ -525,8 +542,8 @@ export class AsyncTaskRuntime {
   }
 
   /** Whether the task stands for an autonomous turn, which a stop interrupts. */
-  isAutonomousTurn(taskId: string): boolean {
-    return this.tasks.get(taskId)?.autonomousTurn === true;
+  isAutonomousTurn(asyncTaskId: string): boolean {
+    return this.clientTask(asyncTaskId)?.autonomousTurn === true;
   }
 
   /** Whether a task of the tool call went to the background, so the client gets it. */
@@ -594,11 +611,46 @@ export class AsyncTaskRuntime {
     task.deferred = [];
   }
 
+  /** The task whose current run the client holds as `asyncTaskId`. */
+  private clientTask(asyncTaskId: string): AsyncTask | undefined {
+    const separator = asyncTaskId.indexOf(":generation:");
+    const taskId = separator === -1 ? asyncTaskId : asyncTaskId.slice(0, separator);
+    const task = this.tasks.get(taskId);
+    return task?.clientId === asyncTaskId ? task : undefined;
+  }
+
+  /**
+   * Claude Code starts an ended task again under its task id with a new
+   * `run_id`, as an artifact watch does when its connection drops. The client
+   * already got the end of the run it holds, so the new run is a new task,
+   * `<task id>:generation:<n>`, on the same tool call. A start without a new
+   * run id is the same run, as it was before run ids.
+   */
+  private openNextRun(task: AsyncTask, runId: string | undefined): void {
+    const previous = task.runId;
+    if (runId) task.runId = runId;
+    if (!runId || !previous || runId === previous) return;
+    if (!task.announced || task.ignored || !isTerminal(task.state)) return;
+    task.generation += 1;
+    task.clientId = `${task.id}:generation:${task.generation}`;
+    task.announced = false;
+    task.held = false;
+    task.deferred = [];
+    task.state = "running";
+    task.terminalSummary = undefined;
+    task.terminalSource = undefined;
+    task.stopping = false;
+    task.stopAnnounced = false;
+    task.published = new Map();
+  }
+
   private task(taskId: string): AsyncTask {
     let task = this.tasks.get(taskId);
     if (task) return task;
     task = {
       id: taskId,
+      clientId: taskId,
+      generation: 1,
       name: "Background task",
       taskType: "task",
       description: "Background task",
@@ -733,7 +785,7 @@ export class AsyncTaskRuntime {
     if (task.toolCallId) task.route ??= this.options.routeOf?.(task.toolCallId);
     await this.send(task, {
       sessionUpdate: "async_task_spawned",
-      asyncTaskId: task.id,
+      asyncTaskId: task.clientId,
       name: task.name,
       taskType: task.taskType,
       description: task.description,
@@ -821,7 +873,7 @@ export class AsyncTaskRuntime {
     if (Object.keys(changed).length === 0) return;
     await this.send(task, {
       sessionUpdate: "async_task_progress",
-      asyncTaskId: task.id,
+      asyncTaskId: task.clientId,
       ...changed,
     });
     recordPublished(task, changed);
@@ -839,7 +891,7 @@ export class AsyncTaskRuntime {
     });
     await this.send(task, {
       sessionUpdate: "async_task_state_update",
-      asyncTaskId: task.id,
+      asyncTaskId: task.clientId,
       state,
       ...(summary ? { summary } : {}),
       ...changed,

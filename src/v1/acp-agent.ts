@@ -3328,7 +3328,10 @@ export class ClaudeAcpAgent {
         }
         await session.query.interrupt();
       } else {
-        await session.query.stopTask(params.asyncTaskId);
+        // A later run's id (`<task id>:generation:<n>`) stops the SDK task it ran under.
+        await session.query.stopTask(
+          asyncTasks.sdkTaskId(params.asyncTaskId) ?? params.asyncTaskId,
+        );
       }
       await asyncTasks.taskStopped(params.asyncTaskId);
       return { stopped: true };
@@ -5541,6 +5544,7 @@ export class ClaudeAcpAgent {
                   workflow_name: message.workflow_name,
                   skip_transcript: message.skip_transcript,
                   tool_use_id: message.tool_use_id,
+                  run_id: message.run_id,
                 });
                 streamCommandOutput(message);
                 break;
