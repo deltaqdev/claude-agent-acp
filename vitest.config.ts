@@ -10,6 +10,19 @@ const usesRealCli =
 // from outliving its test (it wrote into temp config dirs being deleted).
 const env: Record<string, string> = usesRealCli ? {} : { CLAUDE_CODE_EXECUTABLE: "/usr/bin/false" };
 
+// The agent, and the CLI a test spawns, read their configuration from these
+// variables. A run started from a Claude Code session inherits that session's
+// (`CLAUDECODE=1`, `CLAUDE_CODE_THINKING_DISPLAY=summarized` in a Rexa chat),
+// and a test then sees options it did not set. A test that wants one sets it.
+// The workers inherit this process's environment.
+if (!usesRealCli) {
+  for (const name of Object.keys(process.env)) {
+    if (/^(CLAUDE_|ANTHROPIC_)|^CLAUDECODE$|^MAX_THINKING_TOKENS$/.test(name)) {
+      delete process.env[name];
+    }
+  }
+}
+
 export default defineConfig({
   resolve: {
     alias: {
@@ -22,7 +35,11 @@ export default defineConfig({
     environment: "node",
     // Applies to real-CLI runs too: the gateway listing runs in the test process,
     // and tests point `providers/set` at fake URLs like gateway.example.com.
-    setupFiles: ["src/tests/setup-no-network.ts"],
+    setupFiles: [
+      "src/tests/setup-no-network.ts",
+      // A real-CLI run reads the account from the real config directory.
+      ...(usesRealCli ? [] : ["src/tests/setup-config-dir.ts"]),
+    ],
     env,
     include: [
       "src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}",
