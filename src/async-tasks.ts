@@ -152,7 +152,7 @@ export class AsyncTaskRuntime {
    * The oldest entries are dropped.
    */
   private readonly outputPathsByToolCall = new Map<string, string[]>();
-  /** The task of the autonomous turn that runs now. */
+  /** The task of the autonomous turn that runs now, stopped by the client or not. */
   private autonomousTurn?: AsyncTask;
   /** The summary of the last task notification, which usually starts the next autonomous turn. */
   private lastNotificationSummary?: string;
@@ -450,7 +450,9 @@ export class AsyncTaskRuntime {
     const task = this.tasks.get(taskId);
     if (!task || !task.announced || task.ignored || task.stopAnnounced) return;
     task.stopAnnounced = true;
-    if (this.autonomousTurn === task) this.autonomousTurn = undefined;
+    // A stopped autonomous turn stays open until Claude Code ends it: the
+    // interrupt lands after more output of that turn, which must not start
+    // another task.
     // No terminal summary: a stopped task leaves the Async Tasks panel at once,
     // so anything said there is said to nobody.
     await this.finish(task, "stopped", undefined, "event");
@@ -491,7 +493,9 @@ export class AsyncTaskRuntime {
   async autonomousTurnStarted(cause?: string): Promise<void> {
     if (!this.enabled) return;
     if (this.autonomousTurn) {
-      if (cause) await this.publishProgress(this.autonomousTurn, { description: cause });
+      if (cause && !isTerminal(this.autonomousTurn.state)) {
+        await this.publishProgress(this.autonomousTurn, { description: cause });
+      }
       return;
     }
     const task = this.task(`autonomous-turn-${randomUUID()}`);
@@ -507,7 +511,7 @@ export class AsyncTaskRuntime {
     await this.announce(task, { withoutToolCall: true });
   }
 
-  /** Whether the task of an autonomous turn is open. */
+  /** Whether an autonomous turn runs, its task stopped by the client or not. */
   get autonomousTurnOpen(): boolean {
     return this.autonomousTurn !== undefined;
   }

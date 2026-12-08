@@ -26236,6 +26236,59 @@ describe("deferred settlement for live background subagents (issues #864/#866)",
       ]);
     });
 
+    it("keeps a stopped turn's task until Claude Code ends the turn", async () => {
+      const { agent, asyncTaskUpdates } = await airAgent();
+      let wake = () => {};
+      const woken = new Promise<void>((resolve) => (wake = resolve));
+      let resume = () => {};
+      const resumed = new Promise<void>((resolve) => (resume = resolve));
+      injectGeneratorSession(agent, (input) => {
+        async function* messageGenerator() {
+          const iter = input[Symbol.asyncIterator]();
+          yield userEcho((await iter.next()).value);
+          yield running();
+          yield resultMessage();
+          yield idle();
+          await woken;
+          yield running();
+          // The stop lands here. Claude Code sends more of the turn before the interrupt ends it.
+          await resumed;
+          yield assistantText("on my own");
+          yield resultMessage({
+            origin: { kind: "task-notification" },
+            subtype: "error_during_execution",
+            is_error: true,
+          });
+          yield idle();
+          yield shellNotification();
+          yield running();
+          yield assistantText("next turn");
+          yield resultMessage({ origin: { kind: "task-notification" } });
+          yield idle();
+        }
+        return messageGenerator();
+      });
+
+      await agent.prompt({ sessionId: "test-session", prompt: [{ type: "text", text: "go" }] });
+      wake();
+      await waitFor(() => asyncTaskUpdates().length === 1);
+      const session = agent.sessions["test-session"]!;
+      const stoppedId = asyncTaskUpdates()[0].asyncTaskId;
+      await expect(
+        agent.stopAsyncTask({ sessionId: "test-session", asyncTaskId: stoppedId }),
+      ).resolves.toEqual({ stopped: true });
+      resume();
+      await session.consumer;
+
+      expect(asyncTaskUpdates().map((update) => update.state ?? update.sessionUpdate)).toEqual([
+        "async_task_spawned",
+        "stopped",
+        "async_task_spawned",
+        "completed",
+      ]);
+      expect(asyncTaskUpdates()[2].asyncTaskId).not.toBe(stoppedId);
+    });
+
     it("publishes nothing to a client without async tasks", async () => {
       const { agent, asyncTaskUpdates } = await airAgent([]);
       injectGeneratorSession(agent, (input) => {
