@@ -321,6 +321,40 @@ describe("the ACP tool call contract", () => {
     ]);
   });
 
+  describe("Artifact", () => {
+    const url = "https://claude.ai/code/artifact/a3";
+    const path = "/work/canvas/project/Totals.dc.html";
+    const published = (update: any) => update._meta?.["sh.rexa/artifact"];
+
+    it.each([
+      ["AIR", air],
+      ["a client that is not AIR", {} as ClientCapabilities],
+    ])("names the page a publish made for %s", (_, capabilities) => {
+      const { updates } = report(
+        capabilities,
+        "Artifact",
+        { action: "publish", url, file_path: path },
+        {
+          content: `Updated the Artifact at ${url} (Version 2) with ${path}`,
+          structured: { url, path, artifact_id: "a3", title: "Rounding canvas", seq: 2 },
+        },
+      );
+      expect(updates.map(published).filter(Boolean)).toEqual([
+        { id: "a3", url, path, title: "Rounding canvas" },
+      ]);
+    });
+
+    it("names no page for a call that publishes none", () => {
+      const { updates } = report(
+        air,
+        "Artifact",
+        { action: "quickstart", intent: "other" },
+        { content: "Start from a type.", structured: { type: "quickstart", instructions: "" } },
+      );
+      expect(updates.map(published).filter(Boolean)).toEqual([]);
+    });
+  });
+
   it("marks an Agent as a subagent and shows its prompt only to Zed", () => {
     const input = { description: "Explore", prompt: "Inspect the project" };
     const zedCall = report(terminalAir, "Agent", input).call;

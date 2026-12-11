@@ -82,6 +82,19 @@ export interface ToolResultFacts {
    * Plan mode. AIR then gets the clear signal of the plan file.
    */
   planFileReleased?: boolean;
+  /** The page an Artifact publish made or updated, from the structured result. */
+  artifact?: PublishedArtifact;
+}
+
+/**
+ * A page that Claude Code's Artifact tool published: its `artifact_id`, its
+ * link, the local file the publish sent, and its title.
+ */
+export interface PublishedArtifact {
+  id: string;
+  url: string;
+  path?: string;
+  title?: string;
 }
 
 /** What a reporter reads besides the input of the tool use. */

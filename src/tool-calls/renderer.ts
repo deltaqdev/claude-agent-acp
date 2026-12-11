@@ -17,7 +17,13 @@ import { exitPlanModeRawOutput } from "../exit-plan.js";
 import { isAbortedToolResult, type ToolResultMeta } from "../tool-result-meta.js";
 import { ClientCapabilities } from "./client-capabilities.js";
 import { resultText, textContent, toAcpContentUpdate, toolResponseMarkers } from "./content.js";
-import type { ToolResultContext, ToolResultFacts, ToolUse, ToolUseFacts } from "./facts.js";
+import type {
+  PublishedArtifact,
+  ToolResultContext,
+  ToolResultFacts,
+  ToolUse,
+  ToolUseFacts,
+} from "./facts.js";
 import { reporterFor } from "./reporters/index.js";
 import { resolveSkillPath } from "./reporters/interaction.js";
 import { shellDescription } from "./reporters/bash.js";
@@ -27,6 +33,12 @@ export type ToolCallUpdate = SessionNotification["update"];
 
 /** The id suffix of the call that clears the plan file of an approved plan for AIR. */
 const PLAN_FILE_CLEAR_SUFFIX = ":plan-file-clear";
+
+/**
+ * The `_meta` key of the page that an Artifact publish made or updated: a
+ * Rexa contract, so any adapter can name a published page the same way.
+ */
+export const PUBLISHED_ARTIFACT_META = "sh.rexa/artifact";
 
 /**
  * ACP v2's `cancelled` tool call status. v1's statuses have no such value, and
@@ -89,6 +101,9 @@ export type ToolUpdateMeta = {
       [key: string]: unknown;
     };
   };
+  /* On the result of an Artifact publish: the page it made or updated
+     (`PUBLISHED_ARTIFACT_META`). Rexa keys the page by its `id`. */
+  "sh.rexa/artifact"?: PublishedArtifact;
   /* `true` for an MCP tool call. */
   is_mcp_tool_call?: true;
   /* Terminal metadata for Bash tool execution, matching codex-acp's _meta protocol. */
@@ -125,6 +140,8 @@ export interface RenderedResult {
   planFilePath?: string;
   /** See {@link ToolResultFacts.planFileReleased}. */
   planFileReleased?: boolean;
+  /** See {@link ToolResultFacts.artifact}. */
+  artifact?: PublishedArtifact;
   _meta?: Pick<
     ToolUpdateMeta,
     "terminal_info" | "terminal_output" | "terminal_output_delta" | "terminal_exit"
@@ -502,10 +519,13 @@ export class AcpToolCallRenderer {
     delete fields.planFilePath;
     const planFileReleased = fields.planFileReleased === true;
     delete fields.planFileReleased;
+    const artifact = fields.artifact;
+    delete fields.artifact;
     updates.push({
       _meta: {
         claudeCode: { toolName: toolUse.name, ...(options.nonExecution ?? {}) },
         ...(resultMeta?.terminal_exit ? { terminal_exit: resultMeta.terminal_exit } : {}),
+        ...(artifact ? { [PUBLISHED_ARTIFACT_META]: artifact } : {}),
       } satisfies ToolUpdateMeta,
       toolCallId: toolUse.id,
       sessionUpdate: "tool_call_update",

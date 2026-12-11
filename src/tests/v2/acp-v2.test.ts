@@ -3448,6 +3448,69 @@ describe("ACP v2 prompts", () => {
     expect(statuses.at(-1)).toBe("cancelled");
   });
 
+  it("names the page an Artifact publish made", async () => {
+    const url = "https://claude.ai/code/artifact/a1";
+    const path = "/work/docs/rounding.html";
+    scriptTurns(async function* (options) {
+      yield {
+        type: "assistant",
+        message: {
+          id: "msg_publish",
+          type: "message",
+          role: "assistant",
+          model: "claude-sonnet-4-6",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu_publish",
+              name: "Artifact",
+              input: { file_path: path, title: "Rounding report" },
+            },
+          ],
+          stop_reason: "tool_use",
+          stop_sequence: null,
+          usage: { input_tokens: 1, output_tokens: 1 },
+        },
+        parent_tool_use_id: null,
+        uuid: randomUUID(),
+        session_id: options.sessionId,
+      };
+      yield {
+        type: "user",
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu_publish",
+              content: `Published ${path} at ${url} (Version 1)`,
+            },
+          ],
+        },
+        tool_use_result: { url, path, artifact_id: "a1", title: "Rounding report", seq: 1 },
+        parent_tool_use_id: null,
+        uuid: randomUUID(),
+        session_id: options.sessionId,
+      };
+      yield result(options);
+    });
+    const client = v2Client();
+    await client.app.connectWith(connectRouter(), async (agent) => {
+      await initializeV2(agent);
+      const { sessionId } = await agent.request(v2.methods.agent.session.new, { cwd });
+      await agent.request(v2.methods.agent.session.prompt, { sessionId, prompt: text("hi") });
+      await vi.waitFor(() => expect(turnTrace(client.sessionUpdates)).toContain("idle end_turn"));
+      await client.authUpdate(1);
+    });
+
+    const pages = client
+      .updates("tool_call_update")
+      .filter((update) => update.toolCallId === "toolu_publish")
+      .map((update) => update._meta?.["sh.rexa/artifact"])
+      .filter(Boolean);
+    expect(pages).toEqual([{ id: "a1", url, path, title: "Rounding report" }]);
+  });
+
   describe("the tool calls that a cancel stops", () => {
     type Seen = { sessionId: string; update: Record<string, any> };
 

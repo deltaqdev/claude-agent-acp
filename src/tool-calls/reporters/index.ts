@@ -1,5 +1,6 @@
 import type { ToolReporter } from "../facts.js";
 import { AgentReporter } from "./agent.js";
+import { ArtifactReporter } from "./artifact.js";
 import { BashReporter } from "./bash.js";
 import { EditReporter, NotebookEditReporter, WriteReporter } from "./file-edit.js";
 import {
@@ -40,6 +41,7 @@ const reporters: Record<string, ToolReporter> = {
   ExitPlanMode: new ExitPlanModeReporter(),
   AskUserQuestion: new AskUserQuestionReporter(),
   Skill: new SkillReporter(),
+  Artifact: new ArtifactReporter(),
 };
 
 /** The tools that control a subagent or a background task. */
