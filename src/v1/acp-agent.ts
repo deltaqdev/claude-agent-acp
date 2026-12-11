@@ -631,8 +631,11 @@ function parseAsyncTaskStopRequest(value: unknown): AsyncTaskStopRequest {
  *  turn — an internal Claude implementation detail, not part of the wire
  *  contract. `now` pre-empts the current generation, while `later` waits for a
  *  pending permission/elicitation callback to settle instead of cancelling its
- *  ACP request and hiding the client's user-input card (IJAI-1191). */
+ *  ACP request and hiding the client's user-input card (IJAI-1191). `next`
+ *  joins the turn at its next step: the CLI aborts its query for any `now`
+ *  message, and a running compaction then fails as `aborted`. */
 const STEER_PRIORITY_NOW = "now" as const;
+const STEER_PRIORITY_NEXT = "next" as const;
 const STEER_PRIORITY_LATER = "later" as const;
 
 /** Request-level steering options. `promptRequired` is opt-in so existing Hosts
@@ -1543,6 +1546,14 @@ function isSteeredSettleReady(
     turn.steeredSettle !== undefined &&
     !turn.steeredAwaitingResult
   );
+}
+
+/** How urgently a steer goes in (see STEER_PRIORITY_NOW): never `now` over an
+ *  open user input or a running compaction, which `now` would abort. */
+function steerPriority(session: Session): "now" | "next" | "later" {
+  if ((session.openUserInputs?.size ?? 0) > 0) return STEER_PRIORITY_LATER;
+  if (session.contextCompaction?.inProgress) return STEER_PRIORITY_NEXT;
+  return STEER_PRIORITY_NOW;
 }
 
 /** Take a turn out of the steer lane so its settlement follows the ordinary
@@ -3219,7 +3230,9 @@ export class ClaudeAcpAgent {
    *  response, or slotting in between a multi-step turn's tool calls). While a
    *  permission or elicitation is awaiting user input it uses `later`, because
    *  interrupting that SDK callback cancels the ACP request and can strand the
-   *  prompt (IJAI-1191). The steered message's own output streams via
+   *  prompt (IJAI-1191). While a context compaction runs it uses `next`, so
+   *  the compaction finishes and the message joins the turn after it. The
+   *  steered message's own output streams via
    *  `session/update`, not this response.
    *
    *  Pre-empting generation means ABORTING: the interrupted cycle emits a
@@ -3287,8 +3300,7 @@ export class ClaudeAcpAgent {
     userMessage.uuid = steeredUuid;
     // Deliver into the running turn rather than queuing behind it as a fresh
     // prompt would.
-    userMessage.priority =
-      (session.openUserInputs?.size ?? 0) > 0 ? STEER_PRIORITY_LATER : STEER_PRIORITY_NOW;
+    userMessage.priority = steerPriority(session);
     // Mark before the push and in the same synchronous section as the in-flight
     // check: the interrupt can have the CLI finalizing the aborted cycle by the
     // time the consumer next runs, and an unmarked result would settle the turn

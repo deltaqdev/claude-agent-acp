@@ -204,6 +204,11 @@ export class ContextCompactionLifecycle {
     return this.outputDelivered;
   }
 
+  /** A compaction has opened and its terminal status has not come yet. */
+  get inProgress(): boolean {
+    return this.activeCompaction !== undefined && !this.activeCompaction.terminalStatus;
+  }
+
   /**
    * Close the lifecycle at a turn boundary (result, cancel, idle-abandon).
    *

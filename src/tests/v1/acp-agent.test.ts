@@ -24,6 +24,7 @@ import {
 } from "@agentclientprotocol/sdk/unstable";
 import type { AcpSessionNotification } from "../../acp-subagents.js";
 import { NativeSubagentRuntime } from "../../native-subagents.js";
+import { ContextCompactionLifecycle } from "../../context-compaction.js";
 import { nodeToWebWritable, nodeToWebReadable } from "../../utils.js";
 import { createPostToolUseHook, markdownEscape, toDisplayPath } from "../../tools.js";
 import { toolUpdateFromDiffToolResponse } from "../../diff.js";
@@ -27199,6 +27200,41 @@ describe("turn steering (_session/steering)", () => {
       expect(inputPush.mock.calls[0][0].priority).toBe("now");
     },
   );
+
+  it("uses priority:'next' while a context compaction runs, then 'now' once it ends", async () => {
+    const input = new Pushable<any>();
+    const inputPush = vi.spyOn(input, "push");
+    const agent = createMockAgent();
+    const compaction = new ContextCompactionLifecycle(async () => {}, {
+      sessionId: "test-session",
+      presentation: "compaction_update",
+    });
+    agent.sessions["test-session"] = mockSessionState({
+      input,
+      contextCompaction: compaction,
+      turnQueue: [
+        {
+          promptUuid: "running",
+          isLocalOnlyCommand: false,
+          settled: false,
+          resolve: () => {},
+          reject: () => {},
+        },
+      ],
+    });
+    const steer = () =>
+      agent.steer({
+        sessionId: "test-session",
+        prompt: [{ type: "text", text: "also handle this" }],
+      });
+
+    await compaction.start("compaction-1");
+    await expect(steer()).resolves.toEqual({ outcome: "injected" });
+    await compaction.finish("compaction-1", "completed");
+    await steer();
+
+    expect(inputPush.mock.calls.map(([message]) => message.priority)).toEqual(["next", "now"]);
+  });
 
   it("publishes an optimistic goal update for a steered goal replacement", async () => {
     const updates: any[] = [];
