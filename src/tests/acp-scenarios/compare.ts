@@ -38,6 +38,9 @@
  *   `agentCapabilities._meta["sh.rexa/sessionRewind"]`, which origin/main did
  *   not: Rexa's fork serves `_sh.rexa/session/rewind`.
  * - The `initialize` response also advertises
+ *   `agentCapabilities._meta["sh.rexa/sessionMcpStatus"]`, which origin/main
+ *   did not: Rexa's fork serves `_sh.rexa/session/mcp_status`.
+ * - The `initialize` response also advertises
  *   `agentCapabilities.sessionCapabilities.options`, which origin/main did
  *   not: the agent now serves `session/options` and takes `configOptions` on
  *   session setup requests.
@@ -269,19 +272,20 @@ function withoutAuthStatusCapability(record: Recorded): Recorded {
   } as Recorded;
 }
 
-/** `record` without `agentCapabilities._meta["sh.rexa/sessionRewind"]`, when it is an `initialize` response. */
-function withoutSessionRewindCapability(record: Recorded): Recorded {
+/** The `agentCapabilities._meta` keys of Rexa's fork methods. */
+const REXA_CAPABILITIES = ["sh.rexa/sessionRewind", "sh.rexa/sessionMcpStatus"];
+
+/** `record` without the {@link REXA_CAPABILITIES}, when it is an `initialize` response. */
+function withoutRexaCapabilities(record: Recorded): Recorded {
   if (record.kind !== "initialize") return record;
   const payload = record.payload as Json;
   const agent = payload.agentCapabilities as Json | undefined;
   const meta = agent?._meta as Json | undefined;
-  if (!meta || !("sh.rexa/sessionRewind" in meta)) return record;
+  if (!meta || !REXA_CAPABILITIES.some((key) => key in meta)) return record;
+  const kept = REXA_CAPABILITIES.reduce((rest, key) => without(rest, key), meta);
   return {
     ...record,
-    payload: {
-      ...payload,
-      agentCapabilities: { ...agent, _meta: without(meta, "sh.rexa/sessionRewind") },
-    },
+    payload: { ...payload, agentCapabilities: { ...agent, _meta: kept } },
   } as Recorded;
 }
 
@@ -300,7 +304,7 @@ export function compareWithBaseline(baseline: Recorded[], traffic: Recorded[]): 
     });
   const current = withoutSandboxNetworkSettlements(
     traffic.map((record) =>
-      withoutSessionRewindCapability(
+      withoutRexaCapabilities(
         withoutAuthStatusCapability(
           withoutSessionCapabilities(record, ["systemPrompt", "status", "title", "options"]),
         ),

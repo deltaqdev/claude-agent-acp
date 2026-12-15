@@ -194,6 +194,14 @@ import {
 } from "../mcp-oauth.js";
 import { forkSession } from "../fork-session.js";
 import {
+  parseSessionMcpStatusRequest,
+  SESSION_MCP_STATUS_METHOD,
+  sessionMcpStatus,
+  sessionMcpStatusCapability,
+  type SessionMcpStatusRequest,
+  type SessionMcpStatusResponse,
+} from "../session-mcp-status.js";
+import {
   parseRewindSessionRequest,
   SESSION_REWIND_METHOD,
   sessionRewindCapability,
@@ -2082,6 +2090,7 @@ export class ClaudeAcpAgent {
           // `_auth/status_update`; there is nothing for a client to ask for.
           authStatus: authStatusCapability(),
           ...sessionRewindCapability(),
+          ...sessionMcpStatusCapability(),
         },
         promptCapabilities: {
           image: true,
@@ -2320,6 +2329,19 @@ export class ClaudeAcpAgent {
    *  {@link sessionIndex.SessionIndexConnection.forking}). */
   forking<T>(sourceId: string, fork: () => Promise<T>): Promise<T> {
     return this.sessionIndex.forking(sourceId, fork);
+  }
+
+  /** `_sh.rexa/session/mcp_status`: the servers the session runs, as Claude Code reports them now (see `session-mcp-status.ts`). */
+  mcpStatus(
+    params: SessionMcpStatusRequest,
+    signal: AbortSignal,
+  ): Promise<SessionMcpStatusResponse> {
+    return sessionMcpStatus(
+      this.sessions[params.sessionId]?.query,
+      params.sessionId,
+      signal,
+      (message) => this.logger.error(message),
+    );
   }
 
   /** `_sh.rexa/session/rewind`: rewinds the live query in place, or restarts it at the cut (see `session-rewind.ts`). */
@@ -11460,6 +11482,11 @@ export function v1AgentApp(
       SESSION_REWIND_METHOD,
       { parse: parseRewindSessionRequest },
       (ctx) => agent.rewindSession(ctx.params),
+    )
+    .onRequest<SessionMcpStatusRequest, SessionMcpStatusResponse>(
+      SESSION_MCP_STATUS_METHOD,
+      { parse: parseSessionMcpStatusRequest },
+      (ctx) => agent.mcpStatus(ctx.params, ctx.signal),
     );
   return sessionIndex.onSessionIndexRequests(app, () => agent);
 }
