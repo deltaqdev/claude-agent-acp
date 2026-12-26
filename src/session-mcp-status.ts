@@ -1,6 +1,7 @@
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import type { McpServerStatus, Query } from "@anthropic-ai/claude-agent-sdk";
 import { readMcpServerStatus } from "./mcp-command.js";
+import { parseSessionIdParams } from "./utils.js";
 
 /**
  * Rexa's vendor method that lists the MCP servers a session runs: `{ sessionId }`
@@ -36,14 +37,7 @@ export function sessionMcpStatusCapability(): Record<string, object> {
 }
 
 export function parseSessionMcpStatusRequest(value: unknown): SessionMcpStatusRequest {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw RequestError.invalidParams(undefined, "mcp_status params must be an object");
-  }
-  const { sessionId } = value as Record<string, unknown>;
-  if (typeof sessionId !== "string" || sessionId.length === 0) {
-    throw RequestError.invalidParams(undefined, "mcp_status params require a non-empty sessionId");
-  }
-  return { sessionId };
+  return parseSessionIdParams("mcp_status", value);
 }
 
 /** Reads the session's servers through the SDK control API. */

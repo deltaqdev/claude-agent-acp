@@ -143,8 +143,20 @@ export function clearContextWindowCache(): void {
 }
 
 /**
+ * The window of the model behind a `getContextUsage` reading. `rawMaxTokens` is
+ * the window Claude Code compacts in: the model's own, or the smaller one that
+ * `auto` (400k on a 1M model since CLI 2.1.334) or `/autocompact` sets. A Claude
+ * model has 200k or 1M, so a reading above 200k comes from a 1M model. One of
+ * 200k or less can come from either, and stands until a result reports the window.
+ */
+export function modelWindowOf(rawMaxTokens: number): number {
+  return rawMaxTokens > DEFAULT_CONTEXT_WINDOW ? 1_000_000 : rawMaxTokens;
+}
+
+/**
  * Reads the window of the query's current model with
- * `getContextUsage().rawMaxTokens`. Undefined when Claude Code reports none.
+ * `getContextUsage().rawMaxTokens` ({@link modelWindowOf}). Undefined when
+ * Claude Code reports none.
  *
  * Requests the `summary` detail instead of the default `full` breakdown,
  * which issues one `messages/count_tokens` call per category (~18 for a bare
@@ -162,5 +174,5 @@ export async function readContextWindow(
   query: Pick<Query, "getContextUsage">,
 ): Promise<number | undefined> {
   const usage = await query.getContextUsage({ detail: "summary" });
-  return usage.rawMaxTokens > 0 ? usage.rawMaxTokens : undefined;
+  return usage.rawMaxTokens > 0 ? modelWindowOf(usage.rawMaxTokens) : undefined;
 }

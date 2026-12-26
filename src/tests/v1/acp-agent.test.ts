@@ -17024,6 +17024,66 @@ describe("usage_update computation", () => {
     expect(getContextUsage).not.toHaveBeenCalled();
   });
 
+  it.each([
+    {
+      freed: "a compaction",
+      message: {
+        type: "system",
+        subtype: "compact_boundary",
+        compact_metadata: { trigger: "manual", pre_tokens: 343_000, post_tokens: 2_600 },
+      },
+      expected: [2_600, 17_600, 17_600, 20_000],
+    },
+    {
+      freed: "a /clear",
+      message: { type: "conversation_reset", new_conversation_id: randomUUID() },
+      expected: [17_600, 20_000],
+    },
+  ])(
+    "a context read after $freed reports the whole context until the next reply",
+    async ({ message, expected }) => {
+      const { agent, updates } = createMockAgentWithCapture();
+      const idle = { type: "system", subtype: "session_state_changed", state: "idle" };
+      injectGeneratorSession(agent, async function* (input) {
+        const prompts = input[Symbol.asyncIterator]();
+        yield userEcho((await prompts.next()).value);
+        yield { ...message, uuid: randomUUID(), session_id: "test-session" };
+        await agent.context({ sessionId: "test-session" }, new AbortController().signal);
+        yield successfulResultMessage();
+        yield idle;
+        yield userEcho((await prompts.next()).value);
+        yield createAssistantMessage({
+          model: "claude-sonnet-5-6",
+          usage: {
+            input_tokens: 20_000,
+            output_tokens: 0,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+          },
+        });
+        yield successfulResultMessage();
+        yield idle;
+      });
+      (agent.sessions["test-session"].query as any).getContextUsage = async () => ({
+        categories: [
+          { name: "System tools", tokens: 15_000, kind: "used" },
+          { name: "Messages", tokens: 2_600, kind: "used" },
+        ],
+        model: "claude-sonnet-5-6",
+        rawMaxTokens: 200_000,
+      });
+
+      for (const text of ["first", "second"]) {
+        await agent.prompt({ sessionId: "test-session", prompt: [{ type: "text", text }] });
+      }
+
+      const used = updates
+        .filter(({ update }) => update.sessionUpdate === "usage_update")
+        .map(({ update }) => update.used);
+      expect(used).toEqual(expected);
+    },
+  );
+
   it("caches the turn's authoritative window under the resolved id and serves it on a later switch, with no getContextUsage IPC", async () => {
     // End-to-end for the cross-session context-window cache:
     //  - WRITE: a turn's result.modelUsage is the only authoritative window. The

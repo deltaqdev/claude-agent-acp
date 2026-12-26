@@ -1257,7 +1257,7 @@ describe("session config options", () => {
       expect(session.contextWindowSize).toBe(200000);
 
       answer({ rawMaxTokens: 967000 });
-      await vi.waitFor(() => expect(session.contextWindowSize).toBe(967000));
+      await vi.waitFor(() => expect(session.contextWindowSize).toBe(1_000_000));
       expect(session.contextWindowAuthoritative).toBe(true);
     });
 

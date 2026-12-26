@@ -202,6 +202,16 @@ import {
   type SessionMcpStatusResponse,
 } from "../session-mcp-status.js";
 import {
+  parseSessionContextRequest,
+  SESSION_CONTEXT_METHOD,
+  sessionContext,
+  sessionContextCapability,
+  wholeContextTokens,
+  type FreedContext,
+  type SessionContextRequest,
+  type SessionContextResponse,
+} from "../session-context.js";
+import {
   parseRewindSessionRequest,
   SESSION_REWIND_METHOD,
   sessionRewindCapability,
@@ -1221,6 +1231,11 @@ export type Session = {
    *  paths (see the seeding call sites and `contextWindowCache`). */
   contextWindowSize: number;
   contextUsedTokens?: number;
+  /** A main-thread reply arrived from this query. Before it, Claude Code does
+   *  not know the window of an `auto` compaction (see `session-context.ts`). */
+  hasReplied?: boolean;
+  /** Set by a compaction or a `/clear` until the next reply, which reports the whole context. */
+  freedContext?: FreedContext;
   /** Whether `contextWindowSize` came from an authoritative source (the
    *  cross-session cache, a `result.modelUsage`, or the background
    *  `getContextUsage`) rather than the text heuristic / default. Guards the
@@ -2097,6 +2112,7 @@ export class ClaudeAcpAgent {
           authStatus: authStatusCapability(),
           ...sessionRewindCapability(),
           ...sessionMcpStatusCapability(),
+          ...sessionContextCapability(),
         },
         promptCapabilities: {
           image: true,
@@ -2347,6 +2363,18 @@ export class ClaudeAcpAgent {
       params.sessionId,
       signal,
       (message) => this.logger.error(message),
+    );
+  }
+
+  /** `_sh.rexa/session/context`: what fills the session's context and where Claude Code compacts (see `session-context.ts`). */
+  context(params: SessionContextRequest, signal: AbortSignal): Promise<SessionContextResponse> {
+    const { sessionId } = params;
+    const session = this.sessions[sessionId];
+    return sessionContext(session, sessionId, signal, (used) =>
+      this.client.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: "usage_update", used, size: session.contextWindowSize },
+      }),
     );
   }
 
@@ -5146,6 +5174,7 @@ export class ClaudeAcpAgent {
                 lastAssistantUsage = null;
                 lastAssistantTotalUsage = usedTokens;
                 session.contextUsedTokens = usedTokens;
+                session.freedContext = { kept: usedTokens };
                 await sendUpdate({
                   sessionId: params.sessionId,
                   update: attachUsageModel({
@@ -6081,7 +6110,7 @@ export class ClaudeAcpAgent {
                   sessionId: params.sessionId,
                   update: attachUsageModel({
                     sessionUpdate: "usage_update",
-                    used: lastAssistantTotalUsage,
+                    used: wholeContextTokens(session, lastAssistantTotalUsage),
                     size: session.contextWindowSize,
                     cost: {
                       amount: message.total_cost_usd,
@@ -6674,6 +6703,8 @@ export class ClaudeAcpAgent {
               if (nextUsage !== lastAssistantTotalUsage) {
                 lastAssistantTotalUsage = nextUsage;
                 session.contextUsedTokens = nextUsage;
+                session.hasReplied = true;
+                session.freedContext = undefined;
                 await sendUpdate({
                   sessionId: params.sessionId,
                   update: attachUsageModel({
@@ -6982,6 +7013,8 @@ export class ClaudeAcpAgent {
                 lastAssistantUsage = snapshotFromUsage(message.message.usage);
                 lastAssistantTotalUsage = totalTokens(lastAssistantUsage);
                 session.contextUsedTokens = lastAssistantTotalUsage;
+                session.hasReplied = true;
+                session.freedContext = undefined;
                 session.idleCompaction?.noteRequest(
                   message.message.usage,
                   message.message.id || undefined,
@@ -7360,7 +7393,7 @@ export class ClaudeAcpAgent {
                 sessionId: params.sessionId,
                 update: attachUsageModel({
                   sessionUpdate: "usage_update",
-                  used: lastAssistantTotalUsage,
+                  used: wholeContextTokens(session, lastAssistantTotalUsage),
                   size: session.contextWindowSize,
                   _meta: { "_claude/rateLimit": message.rate_limit_info },
                 }),
@@ -7399,6 +7432,7 @@ export class ClaudeAcpAgent {
             if (cleared) await this.publishPromptSuggestion(params.sessionId, cleared);
             // The recorded request and TTL describe the dropped conversation.
             session.idleCompaction?.reset();
+            session.freedContext = { kept: 0 };
             break;
           }
           case "tool_use_summary":
@@ -11509,6 +11543,11 @@ export function v1AgentApp(
       SESSION_MCP_STATUS_METHOD,
       { parse: parseSessionMcpStatusRequest },
       (ctx) => agent.mcpStatus(ctx.params, ctx.signal),
+    )
+    .onRequest<SessionContextRequest, SessionContextResponse>(
+      SESSION_CONTEXT_METHOD,
+      { parse: parseSessionContextRequest },
+      (ctx) => agent.context(ctx.params, ctx.signal),
     );
   return sessionIndex.onSessionIndexRequests(app, () => agent);
 }

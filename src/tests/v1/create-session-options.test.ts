@@ -1820,12 +1820,15 @@ describe("createSession options merging", () => {
     it("refines a guessed window from getContextUsage in the background", async () => {
       // The mock model ("claude-sonnet-4-6" / "Claude Sonnet" / "Fast") carries
       // no "1m" token anywhere, so inference misses and the seed is the default
-      // until the background getContextUsage answers.
-      contextUsageResult = async () => ({ rawMaxTokens: 967000 });
+      // until the background getContextUsage answers. It answers the window
+      // Claude Code compacts in, 400k on `auto`, which only a 1M model has.
+      contextUsageResult = async () => ({ rawMaxTokens: 400000 });
 
       const response = await agent.newSession({ cwd: process.cwd(), mcpServers: [] });
 
-      await vi.waitFor(() => expect(sessionFor(response.sessionId).contextWindowSize).toBe(967000));
+      await vi.waitFor(() =>
+        expect(sessionFor(response.sessionId).contextWindowSize).toBe(1_000_000),
+      );
       expect(sessionFor(response.sessionId).contextWindowAuthoritative).toBe(true);
     });
 

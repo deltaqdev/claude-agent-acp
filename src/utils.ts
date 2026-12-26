@@ -2,6 +2,7 @@
 
 import { Readable, Writable } from "node:stream";
 import { WritableStream, ReadableStream } from "node:stream/web";
+import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import { Logger } from "./logger.js";
 
 // Useful for bridging push-based and async-iterator-based code.
@@ -152,6 +153,18 @@ export const FILE_TIME_RESOLUTION_MS = 2000;
 
 export function sleep(time: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, time));
+}
+
+/** The `{ sessionId }` params of a vendor method; `method` names it in the refusal. */
+export function parseSessionIdParams(method: string, value: unknown): { sessionId: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw RequestError.invalidParams(undefined, `${method} params must be an object`);
+  }
+  const { sessionId } = value as Record<string, unknown>;
+  if (typeof sessionId !== "string" || sessionId.length === 0) {
+    throw RequestError.invalidParams(undefined, `${method} params require a non-empty sessionId`);
+  }
+  return { sessionId };
 }
 
 /** The outcome of {@link raceTimeoutAndAbort}. */

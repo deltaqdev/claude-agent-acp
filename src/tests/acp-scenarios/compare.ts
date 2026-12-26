@@ -41,6 +41,9 @@
  *   `agentCapabilities._meta["sh.rexa/sessionMcpStatus"]`, which origin/main
  *   did not: Rexa's fork serves `_sh.rexa/session/mcp_status`.
  * - The `initialize` response also advertises
+ *   `agentCapabilities._meta["sh.rexa/sessionContext"]`, which origin/main did
+ *   not: Rexa's fork serves `_sh.rexa/session/context`.
+ * - The `initialize` response also advertises
  *   `agentCapabilities.sessionCapabilities.options`, which origin/main did
  *   not: the agent now serves `session/options` and takes `configOptions` on
  *   session setup requests.
@@ -273,7 +276,11 @@ function withoutAuthStatusCapability(record: Recorded): Recorded {
 }
 
 /** The `agentCapabilities._meta` keys of Rexa's fork methods. */
-const REXA_CAPABILITIES = ["sh.rexa/sessionRewind", "sh.rexa/sessionMcpStatus"];
+const REXA_CAPABILITIES = [
+  "sh.rexa/sessionRewind",
+  "sh.rexa/sessionMcpStatus",
+  "sh.rexa/sessionContext",
+];
 
 /** `record` without the {@link REXA_CAPABILITIES}, when it is an `initialize` response. */
 function withoutRexaCapabilities(record: Recorded): Recorded {
