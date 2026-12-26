@@ -59,6 +59,7 @@ import {
   isUsageCommandText,
   parseUsageResponse,
 } from "../../usage-markdown.js";
+import { BYPASS_REMOVAL_CHECK_TIMEOUT_CAPABILITY } from "../../permissions/bypass-removal-check.js";
 import { Pushable } from "../../utils.js";
 import {
   heldRequest,
@@ -6537,7 +6538,7 @@ describe("tool_call emitted before permission request", () => {
 });
 
 describe("canUseTool in bypassPermissions mode", () => {
-  function setup() {
+  function setup(client?: AcpClient) {
     const events: string[] = [];
     const mockClient = {
       sessionUpdate: async () => {},
@@ -6546,7 +6547,7 @@ describe("canUseTool in bypassPermissions mode", () => {
         return { outcome: { outcome: "selected", optionId: "allow-once" } };
       },
     } as unknown as AcpClient;
-    const agent = new ClaudeAcpAgent(mockClient, { log: () => {}, error: () => {} });
+    const agent = new ClaudeAcpAgent(client ?? mockClient, { log: () => {}, error: () => {} });
     agent.sessions["session-1"] = mockSessionState({
       modes: { currentModeId: "bypassPermissions", availableModes: [] },
     });
@@ -6591,6 +6592,64 @@ describe("canUseTool in bypassPermissions mode", () => {
 
     expect(events).toEqual(["permission"]);
     expect(result).toMatchObject({ behavior: "allow" });
+  });
+
+  // An unanswered request would hold a bypass turn for hours.
+  describe("the removal check of a client that limits its wait", () => {
+    async function askedWithin(timeoutMs: number, answer?: RequestPermissionResponse) {
+      const requests: RequestPermissionRequest[] = [];
+      const client = {
+        sessionUpdate: async () => {},
+        requestPermission: (params: RequestPermissionRequest, signal: AbortSignal) => {
+          requests.push(params);
+          return answer ? Promise.resolve(answer) : heldRequest(params, signal);
+        },
+      } as unknown as AcpClient;
+      const { agent } = setup(client);
+      await initializeClient(agent, {
+        _meta: {
+          jetbrains: { air: { version: 1, capabilities: [] } },
+          [BYPASS_REMOVAL_CHECK_TIMEOUT_CAPABILITY]: timeoutMs,
+        },
+      });
+      const result = await agent.canUseTool("session-1")("Bash", { command: "rm -rf $OUT/*" }, {
+        signal: new AbortController().signal,
+        toolUseID: "tool-1",
+        decisionReason: "Dangerous rm operation",
+        decisionReasonType: "safetyCheck",
+      } as any);
+      return { requests, result };
+    }
+
+    it("goes to the client with its time limit, and the answer counts", async () => {
+      const { requests, result } = await askedWithin(120_000, {
+        outcome: { outcome: "selected", optionId: "allow-once" },
+      });
+
+      expect(requests.map((request) => request._meta)).toMatchObject([
+        {
+          jetbrains: {
+            air: {
+              permission: {
+                description:
+                  "Reason: Dangerous rm operation\nDenied if you don't answer within 2 minutes.",
+              },
+            },
+          },
+        },
+      ]);
+      expect(result).toMatchObject({ behavior: "allow", toolUseID: "tool-1" });
+    });
+
+    it("is denied once nobody answered in time", async () => {
+      const { requests, result } = await askedWithin(1);
+
+      expect(requests).toHaveLength(1);
+      expect(result).toEqual({
+        behavior: "deny",
+        message: expect.stringContaining("What it flagged: Dangerous rm operation\n"),
+      });
+    });
   });
 
   it("does not promise an ineffective always-allow fallback for a forced ask rule", async () => {

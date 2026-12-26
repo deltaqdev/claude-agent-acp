@@ -235,6 +235,12 @@ import {
   type ResumedSessionSnapshot,
 } from "../resumed-session.js";
 import { SessionTiming } from "../session-timing.js";
+import {
+  answerWithin,
+  removalCheckTimeout,
+  timedReason,
+  unansweredRemovalCheck,
+} from "../permissions/bypass-removal-check.js";
 import { ALLOW_BYPASS, autoModeDisabled } from "../permissions/modes.js";
 import { normalizeDurablePermissionChangeSet } from "../permissions/normalization.js";
 import { buildClaudePermissionOptions } from "../permissions/options.js";
@@ -9217,6 +9223,7 @@ export class ClaudeAcpAgent {
         defaultToNo,
         suppressAlwaysAllowRule,
         mcpServer,
+        ...untypedFields
       },
     ) => {
       const session = this.sessions[sessionId];
@@ -9286,7 +9293,14 @@ export class ClaudeAcpAgent {
       // that still reaches this callback is deliberately bypass-immune (for
       // example a safety check, a tool requiring user interaction, or an
       // explicit ask rule). Re-applying bypass in the host would erase that
-      // provider safety decision.
+      // provider safety decision. A client can limit how long the removal
+      // check waits, which keeps it: unanswered, the call is denied.
+      const timeoutMs = removalCheckTimeout(
+        this.clientCapabilities,
+        session.modes.currentModeId,
+        toolName,
+        { matchedAskRule, ...untypedFields },
+      );
 
       // No persistent "always allow" option when the user's own ask rule forced
       // the prompt, or when the CLI says the rule it would write grants more
@@ -9310,7 +9324,7 @@ export class ClaudeAcpAgent {
         title,
         displayName,
         description,
-        decisionReason,
+        decisionReason: timeoutMs ? timedReason(decisionReason, timeoutMs) : decisionReason,
         defaultToNo,
       });
 
@@ -9352,21 +9366,29 @@ export class ClaudeAcpAgent {
               ),
       });
 
-      const response = await this.requestPermissionFromClient(
-        {
-          ...presentation,
-          options: permissionOptions,
-          sessionId: permissionSessionId,
-        },
-        toolName,
-        signal,
-        parentToolUseId,
-        sessionId,
-        agentID,
-        toolInput,
-        previewContent,
-      );
+      const ask = (askSignal: AbortSignal) =>
+        this.requestPermissionFromClient(
+          {
+            ...presentation,
+            options: permissionOptions,
+            sessionId: permissionSessionId,
+          },
+          toolName,
+          askSignal,
+          parentToolUseId,
+          sessionId,
+          agentID,
+          toolInput,
+          previewContent,
+        );
+      const response = timeoutMs ? await answerWithin(timeoutMs, signal, ask) : await ask(signal);
       if (signal.aborted) throw new Error("Tool use aborted");
+      if (!response) {
+        this.logger.log(
+          `Session ${sessionId}: denied ${toolName} ${toolUseID}: nobody answered Claude Code's removal check in ${timeoutMs} ms`,
+        );
+        return unansweredRemovalCheck(decisionReason);
+      }
       // On `session/cancel` the client answers every open permission request
       // `cancelled`, including those of a background subagent, which the
       // cancel does not stop. Answer such a request with a denial so the
