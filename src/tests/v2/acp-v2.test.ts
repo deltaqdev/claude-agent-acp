@@ -36,7 +36,7 @@ import {
   v2ConfigOptions,
 } from "../../v2/session-requests.js";
 import { encodeProjectPath } from "../../session-index/project-dirs.js";
-import { startupFailure } from "../helpers.js";
+import { promptsOfRun, recordedRun, replayRun, startupFailure } from "../helpers.js";
 import packageJson from "../../../package.json" with { type: "json" };
 
 const execFileSpy = vi.hoisted(() => vi.fn());
@@ -2643,6 +2643,30 @@ describe("ACP v2 prompts", () => {
         description: "The hook said no.",
       },
     ]);
+  });
+
+  it.each([
+    ["names the goal in", "capped-twice", "Goal still unmet after 2 checks in a row"],
+    ["keeps", "shell-hook-capped", "A hook blocked the turn from ending 2 consecutive times"],
+  ])("%s the warning of a turn that was blocked too often", async (_, name, title) => {
+    // Runs of Claude Code 2.1.358 (`fixtures/goal-checks/`).
+    const run = await recordedRun(name);
+    const prompts = promptsOfRun(run);
+    sdk.run = (input, options) => replayRun(run, input, options.sessionId);
+    const client = v2Client();
+    await client.app.connectWith(connectRouter(), async (agent) => {
+      await initializeV2(agent);
+      const { sessionId } = await agent.request(v2.methods.agent.session.new, { cwd });
+      for (const [index, prompt] of prompts.entries()) {
+        await agent.request(v2.methods.agent.session.prompt, { sessionId, prompt: text(prompt) });
+        await vi.waitFor(() => expect(client.updates("notice")).toHaveLength(index + 1));
+      }
+      await client.authUpdate(1);
+    });
+
+    expect(client.updates("notice").map((notice) => [notice.severity, notice.title])).toEqual(
+      prompts.map(() => ["warning", expect.stringContaining(title)]),
+    );
   });
 
   it("replays a compaction as one completed compaction_update at its position", async () => {

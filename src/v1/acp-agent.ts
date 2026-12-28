@@ -92,10 +92,12 @@ import {
   GoalRequest,
   GoalControlResponse,
   GoalSnapshot,
+  goalAfterCheck,
   goalUpdateFromPrompt,
   parseGoalRequest,
   toGoalSnapshot,
 } from "./goal-extension.js";
+import { BlockedStops, isUnmetGoalCheck, readGoalCheck, recordedGoal } from "../goal-checks.js";
 import { checklistPlanUpdate, resetPlanUpdates, type SubagentChecklists } from "../plans.js";
 import { PromptSuggestions } from "../prompt-suggestions.js";
 import { savedSessionStatus, SESSION_STATUS_CAPABILITY } from "../session-status.js";
@@ -3271,6 +3273,19 @@ export class ClaudeAcpAgent {
     await this.publishGoal(sessionId, goal);
   }
 
+  private async publishGoalCheck(sessionId: string, message: SDKMessage): Promise<void> {
+    const objective = this.sessions[sessionId]?.lastPublishedGoal?.objective;
+    const check = await readGoalCheck(message, sessionId, objective, this.logger);
+    const goal = check && goalAfterCheck(this.sessions[sessionId]?.lastPublishedGoal, check);
+    if (goal) await this.publishRuntimeGoal(sessionId, goal);
+  }
+
+  /** Clears a goal that its last check found met, which only the transcript tells. */
+  private async clearMetGoal(sessionId: string): Promise<void> {
+    const goal = await recordedGoal(sessionId, this.logger);
+    if (goal?.met) await this.publishRuntimeGoal(sessionId, null);
+  }
+
   /** Steer the session per the ACP steering wire protocol: inject a follow-up
    *  message into the turn that is currently running. If that turn already
    *  settled, the established default starts a new detached turn; Hosts may opt
@@ -4713,6 +4728,7 @@ export class ClaudeAcpAgent {
     // depends on actually seeing it).
     let pendingNext: Promise<{ kind: "message"; result: IteratorResult<SDKMessage, void> }> | null =
       null;
+    const blockedStops = new BlockedStops(params.sessionId, this.logger);
 
     try {
       while (true) {
@@ -4811,9 +4827,9 @@ export class ClaudeAcpAgent {
         // A message arrived: this next() is consumed; arm a fresh one next pass.
         pendingNext = null;
 
-        const { value: message, done } = raced.result as IteratorResult<SDKMessage, void>;
+        const { value: received, done } = raced.result as IteratorResult<SDKMessage, void>;
 
-        if (done || !message) {
+        if (done || !received) {
           if (pendingWorkerShutdown) {
             pendingWorkerShutdown = false;
             if (session.activeTurn) {
@@ -4880,13 +4896,16 @@ export class ClaudeAcpAgent {
 
         if (
           session.emitRawSDKMessages &&
-          shouldEmitRawMessage(session.emitRawSDKMessages, message)
+          shouldEmitRawMessage(session.emitRawSDKMessages, received)
         ) {
           await this.client.extNotification("_claude/sdkMessage", {
             sessionId: params.sessionId,
-            message: message as Record<string, unknown>,
+            message: received as Record<string, unknown>,
           });
         }
+
+        const next = blockedStops.next(received);
+        const message = next instanceof Promise ? await next : next;
 
         // CLIs 2.1.206+ (capability msg_lifecycle_v1) report the fate of every
         // uuid-stamped queued command (queued/started/completed/cancelled/
@@ -5021,6 +5040,7 @@ export class ClaudeAcpAgent {
           await this.publishRuntimeGoal(params.sessionId, toGoalSnapshot(activeGoal));
           continue;
         }
+        if (isUnmetGoalCheck(message)) await this.publishGoalCheck(params.sessionId, message);
 
         this.startAutonomousCycle(params.sessionId, session, message);
 
@@ -5384,6 +5404,7 @@ export class ClaudeAcpAgent {
                   // Turn-over is when a title may have landed or become
                   // generatable; see SessionTitles.onTurnEnd.
                   await session.titles.onTurnEnd(session);
+                  if (session.lastPublishedGoal) await this.clearMetGoal(params.sessionId);
                 }
                 // After the settle block above: steered turns, held turns and
                 // autonomous cycles count as work until it settles them, and no

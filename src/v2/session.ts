@@ -54,6 +54,7 @@ import type {
 import { AUTONOMOUS_RESULT_ORIGINS } from "../result-end.js";
 import { promptToClaude } from "../prompt-to-claude.js";
 import type { Logger } from "../logger.js";
+import { BlockedStops } from "../goal-checks.js";
 import type { McpCommand } from "../mcp-command.js";
 import type { ElicitationSupport } from "../elicitation.js";
 import { Pushable } from "../utils.js";
@@ -869,8 +870,11 @@ export class V2Session implements RequestTarget {
 
   private async consume(query: Query): Promise<void> {
     try {
-      for await (const message of query) {
+      const blockedStops = new BlockedStops(this.sessionId, this.connection.logger);
+      for await (const received of query) {
         if (this.closed) break;
+        const next = blockedStops.next(received);
+        const message = next instanceof Promise ? await next : next;
         try {
           await this.handle(message);
         } catch (error) {

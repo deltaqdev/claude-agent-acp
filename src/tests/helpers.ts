@@ -9,7 +9,7 @@ import {
   type ClientCapabilities,
   type InitializeRequest,
 } from "@agentclientprotocol/sdk/unstable";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 /** The context-usage report the base mock query returns. `rawMaxTokens`
@@ -153,4 +153,57 @@ export async function writeTranscript(
     return JSON.stringify(line);
   });
   await writeFile(path.join(directory, `${sessionId}.jsonl`), lines.join("\n") + "\n");
+}
+
+/** A message, or a transcript record, that Claude Code wrote. */
+type RecordedMessage = Record<string, any>;
+
+/** A run recorded from Claude Code, `fixtures/goal-checks/<name>.jsonl`. */
+export async function recordedRun(name: string): Promise<RecordedMessage[]> {
+  const file = new URL(`./fixtures/goal-checks/${name}.jsonl`, import.meta.url);
+  const lines = (await readFile(file, "utf8")).trim().split("\n");
+  return lines.map((line) => JSON.parse(line));
+}
+
+/** The prompts of a recorded run, as the user typed them. */
+export function promptsOfRun(run: RecordedMessage[]): string[] {
+  return run
+    .filter((message) => message.isReplay)
+    .map(({ message: { content } }) => {
+      const text: string = typeof content === "string" ? content : content[0].text;
+      const command = /<command-name>(.*)<\/command-name>/.exec(text)?.[1];
+      const args = /<command-args>([\s\S]*)<\/command-args>/.exec(text)?.[1];
+      return command ? `${command} ${args}` : text;
+    });
+}
+
+/**
+ * Replays a recorded run as the query of a session. The run names its prompts
+ * `prompt-1`, `prompt-2`, …: a message waits for the prompts it names, and
+ * carries the uuids the agent gave them. A turn (`running`) waits for its
+ * prompt. Like Claude Code, the query then runs until its input ends.
+ */
+export async function* replayRun(
+  run: RecordedMessage[],
+  prompts: AsyncIterable<{ uuid?: string }>,
+  sessionId = "test-session",
+): AsyncGenerator<any> {
+  const input = prompts[Symbol.asyncIterator]();
+  const uuids: (string | undefined)[] = [];
+  for (const message of run) {
+    const line = JSON.stringify(message);
+    const named = [...line.matchAll(/"prompt-(\d+)"/g)].map((match) => Number(match[1]));
+    const needed = Math.max(message.state === "running" ? uuids.length + 1 : 0, ...named);
+    while (uuids.length < needed) {
+      const next = await input.next();
+      if (next.done) return;
+      uuids.push(next.value.uuid);
+    }
+    yield JSON.parse(
+      line
+        .replaceAll('"test-session"', JSON.stringify(sessionId))
+        .replace(/"prompt-(\d+)"/g, (_, number) => JSON.stringify(uuids[number - 1])),
+    );
+  }
+  while (!(await input.next()).done);
 }

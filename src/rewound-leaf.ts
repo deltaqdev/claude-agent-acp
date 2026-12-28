@@ -1,7 +1,4 @@
-import { open } from "node:fs/promises";
-
-/** The size of one backward read of a transcript. */
-const TAIL_CHUNK_BYTES = 64 * 1024;
+import { visitLinesFromEnd } from "./transcript-lines.js";
 
 type TranscriptRecord = {
   type?: unknown;
@@ -46,28 +43,8 @@ export class RewoundLeafScan {
 /** The leaf a rewind left in the JSONL transcript at `filePath`, if any (see {@link RewoundLeafScan}). */
 export async function rewoundLeafOfTranscript(filePath: string): Promise<string | undefined> {
   const scan = new RewoundLeafScan();
-  const handle = await open(filePath, "r");
-  try {
-    let end = (await handle.stat()).size;
-    // The bytes of the line whose start is not read yet, in file order.
-    let pending: Buffer[] = [];
-    while (end > 0) {
-      const start = Math.max(0, end - TAIL_CHUNK_BYTES);
-      let chunk = Buffer.alloc(end - start);
-      await handle.read(chunk, 0, chunk.length, start);
-      for (let at = chunk.lastIndexOf(0x0a); at >= 0; at = chunk.lastIndexOf(0x0a)) {
-        if (visitLine(scan, Buffer.concat([chunk.subarray(at + 1), ...pending]))) return scan.leaf;
-        pending = [];
-        chunk = chunk.subarray(0, at);
-      }
-      pending.unshift(chunk);
-      end = start;
-    }
-    visitLine(scan, Buffer.concat(pending));
-    return scan.leaf;
-  } finally {
-    await handle.close();
-  }
+  await visitLinesFromEnd(filePath, (line) => visitLine(scan, line));
+  return scan.leaf;
 }
 
 /** `messages` up to and including `leaf`, or all of them when `leaf` is not among them. */

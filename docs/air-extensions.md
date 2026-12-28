@@ -841,7 +841,7 @@ A client can show "working now" apart from "objective still active".
 ### Claude mapping
 
 The Claude `/goal` command installs a Stop hook for the session.
-The runtime sends internal `active_goal` messages when that hook updates or clears its state.
+The runtime can send internal `active_goal` messages when that hook updates or clears its state.
 The adapter maps them into the neutral snapshot:
 `condition`, `iterations`, `set_at`, and `last_reason` become `objective`, `iterations`, `createdAt`, and `lastReason`.
 The adapter does not expose provider bookkeeping such as `tokens_at_start`.
@@ -852,6 +852,18 @@ It publishes `goal: null` for `/goal clear`.
 While that command is pending, the adapter ignores late updates for the previous goal.
 A matching runtime `active_goal` stays authoritative and adds the iteration, reason, and timestamp.
 A failed command restores the previous state.
+
+Claude Code 2.1.355 to 2.1.358 sends no `active_goal`. For these versions the adapter reads the checks of the goal:
+
+- A check that finds the goal unmet is a `user` message with `goal_not_met: true`.
+  It adds one to `iterations` and gives `lastReason`. The count starts when the adapter opens the session.
+- A check that finds the goal met sends nothing.
+  When the session goes idle, the adapter reads the last `goal_status` record of the transcript, and publishes `goal: null` if the goal is met.
+- A resumed session publishes its goal at the first check that finds it unmet. The objective comes from the transcript, because a check can have it shortened.
+
+Claude Code ends a turn that was blocked too often in a row, with a warning about Stop hooks.
+If only the goal blocked it, the adapter names the goal in that notice, with the last reason. ACP v2 clients get the same notice.
+If a shell Stop hook also blocked it, the notice is the warning of Claude Code.
 
 ## Predicted follow-up prompt
 

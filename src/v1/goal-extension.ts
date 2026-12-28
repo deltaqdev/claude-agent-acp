@@ -1,5 +1,6 @@
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import type { SDKActiveGoalMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { GoalCheck } from "../goal-checks.js";
 
 export const GOAL_EXTENSION_VERSION = 1 as const;
 export const GOAL_CONTROL_METHOD = "_session/goal";
@@ -78,6 +79,24 @@ export function toGoalSnapshot(message: SDKActiveGoalMessage): GoalSnapshot | nu
     iterations: message.value.iterations,
     lastReason: message.value.last_reason ?? null,
     createdAt: message.value.set_at,
+    controlMethod: GOAL_CONTROL_METHOD,
+  };
+}
+
+/** The goal after a check found it unmet, `previous` being the goal shown so
+ *  far. Undefined when the runtime reports the goal itself: only a goal of
+ *  `active_goal` has a `createdAt`, and it has the count and the reason. */
+export function goalAfterCheck(
+  previous: GoalSnapshot | null | undefined,
+  { condition, reason }: GoalCheck,
+): GoalSnapshot | undefined {
+  if (previous?.createdAt !== undefined) return undefined;
+  const checks = previous?.objective === condition ? (previous.iterations ?? 0) : 0;
+  return {
+    objective: condition,
+    status: "active",
+    iterations: checks + 1,
+    lastReason: reason,
     controlMethod: GOAL_CONTROL_METHOD,
   };
 }
