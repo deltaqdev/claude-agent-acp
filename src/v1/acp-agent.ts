@@ -214,6 +214,12 @@ import {
   type SessionContextResponse,
 } from "../session-context.js";
 import {
+  fileChangeMeta,
+  reportsFileChanges,
+  requestedPromptId,
+  ToolFileChanges,
+} from "../tool-file-changes.js";
+import {
   parseRewindSessionRequest,
   SESSION_REWIND_METHOD,
   sessionRewindCapability,
@@ -993,6 +999,8 @@ export type Session = {
   activeTurn?: Turn | null;
   /** Session-owned native checkpoint reporter. Turn state stays on each Turn. */
   fileChangeReporter?: NativeFileChangeReporter;
+  /** Set for a client that takes the files of each tool call. */
+  fileChanges?: ToolFileChanges;
   /** Optimistic goal state published for a submitted `/goal` command whose
    *  matching runtime update has not arrived yet. Runtime updates for the old
    *  goal are suppressed until this command is echoed or completes, otherwise
@@ -2837,7 +2845,7 @@ export class ClaudeAcpAgent {
     }
 
     const userMessage = promptToClaude(params);
-    const promptUuid = randomUUID();
+    const promptUuid = this.promptUuidFor(session, params);
     userMessage.uuid = promptUuid;
 
     // Local-only commands (e.g. `/clear`) return a result without replaying the
@@ -2927,6 +2935,14 @@ export class ClaudeAcpAgent {
     await this.publishGoalFromPrompt(params.sessionId, firstText, promptUuid).catch((error) =>
       this.logger.error(`Session ${params.sessionId}: failed to publish the prompt's goal:`, error),
     );
+  }
+
+  /** The uuid of a prompt's user message: the client's own, unless a prompt that
+   *  still waits for its echo has it. */
+  private promptUuidFor(session: Session, params: Pick<PromptRequest, "_meta">) {
+    const requested = requestedPromptId(params._meta);
+    if (requested === undefined || session.sentUserUuids?.has(requested)) return randomUUID();
+    return requested as ReturnType<typeof randomUUID>;
   }
 
   /** Runs the command, and sends its reply (see `runRemoteControlCommand`). */
@@ -3367,7 +3383,7 @@ export class ClaudeAcpAgent {
       prompt: params.prompt,
     };
     const userMessage = promptToClaude(promptRequest);
-    const steeredUuid = randomUUID();
+    const steeredUuid = this.promptUuidFor(session, params);
     userMessage.uuid = steeredUuid;
     // Deliver into the running turn rather than queuing behind it as a fresh
     // prompt would.
@@ -6857,6 +6873,7 @@ export class ClaudeAcpAgent {
               // Taken out for every echo, not only in the branch below, so the
               // set does not grow with each prompt.
               const sentByAdapter = session.sentUserUuids?.delete(message.uuid) ?? false;
+              if (sentByAdapter) session.fileChanges?.promptStarted(message.uuid);
               const queued = findUnsettledTurn(message.uuid);
               if (queued) {
                 // Only (re)activate if this isn't already the active turn — a
@@ -10353,22 +10370,37 @@ export class ClaudeAcpAgent {
       ...acpAdditionalDirectories,
     ];
 
-    const fileChangeReporter = supportsAgentFileChangeReport(this.clientCapabilities)
-      ? createNativeFileChangeReporter({
-          cwd: params.cwd,
-          additionalDirectories,
-          publish: async (result) => {
-            await this.client.sessionUpdate({
+    // A client that takes each call's files builds the turn's list from them, so
+    // it needs no report, nor the checkpoints that the report reads.
+    const fileChanges = reportsFileChanges(this.clientCapabilities)
+      ? new ToolFileChanges((call) => {
+          this.client
+            .sessionUpdate({
               sessionId,
-              update: {
-                sessionUpdate: "session_info_update",
-                _meta: agentFileChangeReportMeta(result),
-              },
-            });
-          },
-          logError: (message) => this.logger.error(message),
+              update: { sessionUpdate: "session_info_update", _meta: fileChangeMeta(call) },
+            })
+            .catch((error) =>
+              this.logger.error(`Session ${sessionId}: failed to send a file change:`, error),
+            );
         })
       : undefined;
+    const fileChangeReporter =
+      !fileChanges && supportsAgentFileChangeReport(this.clientCapabilities)
+        ? createNativeFileChangeReporter({
+            cwd: params.cwd,
+            additionalDirectories,
+            publish: async (result) => {
+              await this.client.sessionUpdate({
+                sessionId,
+                update: {
+                  sessionUpdate: "session_info_update",
+                  _meta: agentFileChangeReportMeta(result),
+                },
+              });
+            },
+            logError: (message) => this.logger.error(message),
+          })
+        : undefined;
 
     // The exact env the query will be created with. Built (and the provider
     // cache key derived from it, below) in one place so the key always
@@ -10387,13 +10419,17 @@ export class ClaudeAcpAgent {
     // Claude Code applies env from settings.json after the subprocess env. Put
     // an active ACP route in the programmatic settings tier too so user/project
     // settings cannot silently restore a different ANTHROPIC_BASE_URL.
-    const settings = resolvedProvider
+    const routedSettings = resolvedProvider
       ? {
           ...configuredSettingsObject,
           apiKeyHelper: "",
           env: { ...configuredSettingsObject?.env, ...providerEnv },
         }
       : configuredSettingsObject;
+    // Claude Code then says which files changed while a shell command ran.
+    const settings = fileChanges
+      ? { bashEditDiffEnabled: true, ...routedSettings }
+      : routedSettings;
     const env = {
       ...process.env,
       ...userProvidedOptions?.env,
@@ -10486,12 +10522,21 @@ export class ClaudeAcpAgent {
       tools,
       hooks: {
         ...userProvidedOptions?.hooks,
-        ...(subagentConfigHook
+        ...(subagentConfigHook || fileChanges
           ? {
               SubagentStart: [
                 ...(userProvidedOptions?.hooks?.SubagentStart ?? []),
-                { hooks: [subagentConfigHook] },
+                {
+                  hooks: [
+                    ...(subagentConfigHook ? [subagentConfigHook] : []),
+                    ...(fileChanges ? [fileChanges.hook] : []),
+                  ],
+                },
               ],
+            }
+          : {}),
+        ...(subagentConfigHook
+          ? {
               SubagentStop: [
                 ...(userProvidedOptions?.hooks?.SubagentStop ?? []),
                 { hooks: [subagentConfigHook] },
@@ -10515,6 +10560,7 @@ export class ClaudeAcpAgent {
           {
             hooks: [
               ...(subagentConfigHook ? [subagentConfigHook] : []),
+              ...(fileChanges ? [fileChanges.hook] : []),
               createPostToolUseHook({
                 onEnterPlanMode: async () => {
                   await this.sessionModes.publishCurrent(sessionId, "plan");
@@ -10940,6 +10986,7 @@ export class ClaudeAcpAgent {
           settingsManager.getApiKeyHelper(configuredSettingsObject),
         )?.kind,
         fileChangeReporter,
+        fileChanges,
         ...(this.toolCallCapabilities.air.client
           ? { promptSuggestions: new PromptSuggestions() }
           : {}),
