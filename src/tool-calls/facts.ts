@@ -87,8 +87,9 @@ export interface ToolResultFacts {
 }
 
 /**
- * A page that Claude Code's Artifact tool published: its `artifact_id`, its
- * link, the local file the publish sent, and its title.
+ * A page that Claude Code's Artifact tool, or the `claude-artifacts` MCP
+ * server, published: its `artifact_id` (the server's `slug`), its link, the
+ * local file the publish sent when the result names one, and its title.
  */
 export interface PublishedArtifact {
   id: string;

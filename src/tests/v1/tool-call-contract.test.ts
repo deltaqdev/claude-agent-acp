@@ -353,6 +353,26 @@ describe("the ACP tool call contract", () => {
       );
       expect(updates.map(published).filter(Boolean)).toEqual([]);
     });
+
+    const page = { slug: "a4", title: 'Rounding, "half even" cases', url };
+    it.each([
+      [
+        "a save",
+        { ...page, history: ["v2", "v1"], seq: 2 },
+        [{ id: "a4", url, title: page.title }],
+      ],
+      ["a read, which lists no history", { ...page, version: "v2" }, []],
+      ["prose", "# Writing a page", []],
+    ])("names the page of the claude-artifacts server for %s", (_, answer, pages) => {
+      const text = typeof answer === "string" ? answer : JSON.stringify(answer);
+      const content = [
+        { type: "text", text },
+        { type: "text", text: "Say you updated the artifact." },
+      ];
+      const { updates } = report(air, "mcp__claude-artifacts__publish_files", {}, { content });
+      expect(updates.map(published).filter(Boolean)).toEqual(pages);
+      expect(updates.at(-1)?.content).toHaveLength(2);
+    });
   });
 
   it("marks an Agent as a subagent and shows its prompt only to Zed", () => {

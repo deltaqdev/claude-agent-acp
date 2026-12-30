@@ -1,6 +1,6 @@
 import type { ToolReporter } from "../facts.js";
 import { AgentReporter } from "./agent.js";
-import { ArtifactReporter } from "./artifact.js";
+import { ARTIFACTS_MCP_SERVER, ArtifactReporter, ArtifactsServerReporter } from "./artifact.js";
 import { BashReporter } from "./bash.js";
 import { EditReporter, NotebookEditReporter, WriteReporter } from "./file-edit.js";
 import {
@@ -50,7 +50,10 @@ for (const name of AGENT_CONTROL_TOOLS) {
   reporters[name] = new AgentControlReporter(name);
 }
 
-/** The reporter of a tool. MCP tools and unknown tools get the generic reporter. */
+/** The reporter of a tool. Other MCP tools and unknown tools get the generic reporter. */
 export function reporterFor(toolName: string): ToolReporter {
+  if (toolName.startsWith(`mcp__${ARTIFACTS_MCP_SERVER}__`)) {
+    return new ArtifactsServerReporter(toolName);
+  }
   return Object.hasOwn(reporters, toolName) ? reporters[toolName] : new GenericReporter(toolName);
 }
